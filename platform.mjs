@@ -1,7 +1,43 @@
 import { existsSync, readFileSync } from 'node:fs'
 import { join } from 'node:path'
-import { sdkVersion } from './project.mjs'
+import { spawnSync } from 'node:child_process'
+import { sdkVersion, readExport } from './project.mjs'
 export { sdkVersion }
+
+export function run(program, args, options = {}) {
+	const result = spawnSync(program, args, {
+		windowsHide: true,
+		encoding: 'utf8',
+		stdio: 'inherit',
+		maxBuffer: 32 * 1024 * 1024,
+		...options
+	})
+	if (result.error) throw result.error
+	if (result.status !== 0) {
+		if (result.stderr) console.error(result.stderr)
+		if (result.stdout) console.error(result.stdout.slice(-1800))
+		throw new Error(program + ' 执行失败，退出码 ' + result.status)
+	}
+	return result.stdout
+}
+
+export function exportApp(project, target) {
+	const { program, args } = builder(process.env.HBUILDERV_PATH || host().ide)
+	const env = { ...process.env, VSCODE_DEV: '' }
+	delete env.ELECTRON_RUN_AS_NODE
+	for (const key of Object.keys(env)) if (key.startsWith('TAO_PACKX_')) delete env[key]
+	if (!host().mac) env.ELECTRON_RUN_AS_NODE = '1'
+	process.send?.({ step: 1 })
+	console.log('[1/3] HBuilder V 本地导出', project)
+	run(program, [...args, 'project', 'open', '--path', project], { env })
+	const start = Date.now()
+	run(
+		program,
+		[...args, 'publish', 'app-' + target, '--type', 'appResource', '--project', project],
+		{ env }
+	)
+	return readExport(project, start, target)
+}
 
 export function host(platform = process.platform, arch = process.arch) {
 	const mac = platform === 'darwin'

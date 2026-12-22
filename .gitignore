@@ -10,4 +10,5 @@ android/app/build/
 *.jks
 *.keystore
 *.p12
+*.mobileprovision
 .env

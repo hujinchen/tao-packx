@@ -2,7 +2,7 @@
 	"name": "tao-packx",
 	"version": "1.1.0",
 	"productName": "Tao PackX",
-	"description": "uni-app x Android 本地打包工具",
+	"description": "uni-app x Android / iOS 本地打包工具",
 	"author": "Tao PackX",
 	"main": "desktop/main.mjs",
 	"private": true,
@@ -17,7 +17,8 @@
 		"dist:mac:zip": "node scripts/mac-zip.mjs",
 		"test:desktop": "node --test desktop.test.mjs",
 		"android": "node packx.mjs",
-		"test": "node --test test.mjs native.test.mjs"
+		"ios": "node packx.mjs --platform ios",
+		"test": "node --test test.mjs native.test.mjs ios.test.mjs"
 	},
 	"devDependencies": {
 		"@electron/asar": "3.4.1",
@@ -25,12 +26,12 @@
 		"@resvg/resvg-js": "2.6.2",
 		"electron": "45.8.2",
 		"electron-builder": "26.18.0",
-		"playwright-core": "1.66.1",
-		"plist": "3.1.1"
+		"playwright-core": "1.66.1"
 	},
 	"dependencies": {
 		"@xmldom/xmldom": "0.9.12",
 		"adm-zip": "0.6.1",
-		"jsonc-parser": "3.3.1"
+		"jsonc-parser": "3.3.1",
+		"plist": "3.1.1"
 	}
 }

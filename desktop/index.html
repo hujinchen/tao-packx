@@ -44,13 +44,10 @@
 		<main>
 			<section id="config">
 				<h1>
-					打包配置<span class="android"
-						><svg viewBox="0 0 24 24">
-							<path fill="currentColor" stroke="none" d="M1 18a11 11 0 0 1 22 0Z" />
-							<path d="m4 4 4 6m12-6-4 6" />
-							<path stroke="white" stroke-width="2.2" d="M7 14h.1m9.8 0h.1" /></svg
-						>Android</span
-					>
+					打包配置<select id="platform" aria-label="打包平台">
+						<option value="android">Android</option>
+						<option value="ios">iOS</option>
+					</select>
 				</h1>
 				<form id="form">
 					<fieldset id="fields">
@@ -58,43 +55,64 @@
 						<div class="picker">
 							<input id="project" placeholder="选择 uni-app x 项目目录" required />
 						</div>
-						<label for="packageName">Android 包名</label>
-						<input
-							id="packageName"
-							placeholder="例如 com.example.demo"
-							required
-							pattern="[a-zA-Z][a-zA-Z0-9_]*(\.[a-zA-Z][a-zA-Z0-9_]*)+"
-							title="包名至少包含两段，每段以字母开头"
-						/>
+						<fieldset id="androidPackage">
+							<label for="packageName">Android 包名</label>
+							<input
+								id="packageName"
+								placeholder="例如 com.example.demo"
+								required
+								pattern="[a-zA-Z][a-zA-Z0-9_]*(\.[a-zA-Z][a-zA-Z0-9_]*)+"
+								title="包名至少包含两段，每段以字母开头"
+							/>
+						</fieldset>
+						<fieldset id="iosFields" hidden disabled>
+							<label for="bundle">Bundle ID</label>
+							<input
+								id="bundle"
+								placeholder="例如 com.example.demo，须与描述文件匹配"
+								required
+								pattern="[a-zA-Z0-9-]+(\.[a-zA-Z0-9-]+)+"
+							/>
+							<label for="profile">描述文件</label>
+							<div class="picker">
+								<input id="profile" placeholder="选择 .mobileprovision 文件" required />
+							</div>
+							<p class="hint">
+								使用钥匙串中与描述文件匹配的苹果签名证书，需包含私钥。开发或 Ad Hoc
+								包只能安装到描述文件登记的设备；App Store 包需通过 App Store Connect 分发。
+							</p>
+						</fieldset>
 						<label for="icon">应用图标<small>可选</small></label>
 						<div class="picker">
 							<input id="icon" placeholder="选择 PNG 或 JPEG，留空使用默认图标" />
 						</div>
 						<label for="output">输出目录</label>
 						<div class="picker"><input id="output" required /></div>
-						<label>签名方式</label>
-						<div class="segment">
-							<label><input type="radio" name="sign" id="test" checked />测试签名</label>
-							<label><input type="radio" name="sign" id="sign" />自有签名</label>
-						</div>
-						<fieldset id="keys" hidden disabled>
-							<label for="store">签名文件<small>密码仅用于本次打包</small></label>
-							<div class="picker"><input id="store" placeholder="选择签名文件" required /></div>
-							<label for="alias">密钥别名</label><input id="alias" required />
-							<div class="pair">
-								<div>
-									<label for="storePassword">证书库密码</label
-									><input id="storePassword" type="password" autocomplete="off" required />
-								</div>
-								<div>
-									<label for="keyPassword">密钥密码</label
-									><input id="keyPassword" type="password" autocomplete="off" required />
-								</div>
+						<fieldset id="androidSigning">
+							<label>签名方式</label>
+							<div class="segment">
+								<label><input type="radio" name="sign" id="test" checked />测试签名</label>
+								<label><input type="radio" name="sign" id="sign" />自有签名</label>
 							</div>
+							<fieldset id="keys" hidden disabled>
+								<label for="store">签名文件<small>密码仅用于本次打包</small></label>
+								<div class="picker"><input id="store" placeholder="选择签名文件" required /></div>
+								<label for="alias">密钥别名</label><input id="alias" required />
+								<div class="pair">
+									<div>
+										<label for="storePassword">证书库密码</label
+										><input id="storePassword" type="password" autocomplete="off" required />
+									</div>
+									<div>
+										<label for="keyPassword">密钥密码</label
+										><input id="keyPassword" type="password" autocomplete="off" required />
+									</div>
+								</div>
+							</fieldset>
+							<label class="online"
+								><input id="online" type="checkbox" />允许 Gradle 联网下载依赖</label
+							>
 						</fieldset>
-						<label class="online"
-							><input id="online" type="checkbox" />允许 Gradle 联网下载依赖</label
-						>
 					</fieldset>
 					<div id="actions">
 						<button id="start" class="primary" disabled>
@@ -121,7 +139,7 @@
 					<div id="status" role="status">
 						<span id="message">等待开始</span
 						><button id="reveal" hidden>
-							<svg><use href="#folder" /></svg>查看 APK
+							<svg><use href="#folder" /></svg><span id="revealLabel">查看 APK</span>
 						</button>
 					</div>
 				</section>
@@ -147,7 +165,9 @@
 				<p id="builderVersion"></p>
 				<label for="home">工作目录</label>
 				<div class="picker"><input id="home" required /></div>
-				<p>工具链、缓存和测试密钥保存在此目录的 .local 下。复用旧签名时，选择原打包工具根目录。</p>
+				<p id="environmentHint">
+					工具链、缓存和测试密钥保存在此目录的 .local 下。复用旧签名时，选择原打包工具根目录。
+				</p>
 				<div class="buttons">
 					<button id="install" type="button">安装工具链</button
 					><button id="cancel" type="button">取消</button><button class="primary">保存</button>

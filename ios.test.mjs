@@ -1,0 +1,108 @@
+import test from 'node:test'
+import assert from 'node:assert/strict'
+import { createHash } from 'node:crypto'
+import { mkdtempSync, mkdirSync, writeFileSync, readFileSync, rmSync, utimesSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import { signingInfo, mergePlist } from './ios.mjs'
+import { writeProject } from './ios/xcode.mjs'
+import { readExport, projectInfo } from './project.mjs'
+
+test('iOS 签名匹配证书私钥、应用标识、有效期和四种分发渠道', () => {
+	const certificate = Buffer.from('test certificate')
+	const identity = createHash('sha1').update(certificate).digest('hex').toUpperCase()
+	const now = Date.now()
+	const profile = {
+		UUID: '12345678-1234-1234-1234-123456789ABC',
+		TeamIdentifier: ['ABCDEFGHIJ'],
+		Platform: ['iOS'],
+		ApplicationIdentifierPrefix: ['LEGACYPREF'],
+		ExpirationDate: new Date(now + 86400000),
+		DeveloperCertificates: [certificate.toString('base64')],
+		Entitlements: { 'application-identifier': 'LEGACYPREF.com.example.app' }
+	}
+	const check = (p = profile, bundle = 'com.example.app', ids = identity) =>
+		signingInfo(p, bundle, ids, now)
+	assert.deepEqual(check(), {
+		uuid: profile.UUID,
+		team: 'ABCDEFGHIJ',
+		identity,
+		method: 'app-store-connect'
+	})
+	assert.equal(check({ ...profile, ProvisionsAllDevices: true }).method, 'enterprise')
+	assert.equal(check({ ...profile, ProvisionedDevices: ['device'] }).method, 'release-testing')
+	assert.equal(
+		check({ ...profile, Entitlements: { ...profile.Entitlements, 'get-task-allow': true } }).method,
+		'debugging'
+	)
+	assert.equal(
+		check({ ...profile, Entitlements: { 'application-identifier': 'LEGACYPREF.com.example.*' } })
+			.identity,
+		identity
+	)
+	assert.throws(() => check({ ...profile, ExpirationDate: new Date(now - 1) }), /过期/)
+	assert.throws(() => check(profile, 'com.other.app'), /不匹配/)
+	assert.throws(() => check(profile, 'com.exampleevil.app'), /不匹配/)
+	assert.throws(() => check(profile, 'com.example.app', ''), /证书和私钥/)
+	assert.throws(() => check({ ...profile, Platform: ['tvOS'] }), /无效/)
+	assert.throws(() => check({ ...profile, Entitlements: undefined }), /无效/)
+	for (const bundle of ['', '../escape', 'a b.c', 'a.*', 'app', 'a_b.c'])
+		assert.throws(() => check(profile, bundle), /Bundle ID/)
+})
+
+test('合并 Info.plist 保留嵌套权限、URL scheme 和隐私清单并去重', () => {
+	const value = {
+		NSAppTransportSecurity: { NSAllowsArbitraryLoads: false },
+		domains: ['a'],
+		privacy: [{ type: 'disk' }]
+	}
+	mergePlist(value, {
+		NSAppTransportSecurity: { NSAllowsLocalNetworking: true },
+		domains: ['a', 'b'],
+		privacy: [{ type: 'disk' }, { type: 'boot' }]
+	})
+	assert.deepEqual(value, {
+		NSAppTransportSecurity: { NSAllowsArbitraryLoads: false, NSAllowsLocalNetworking: true },
+		domains: ['a', 'b'],
+		privacy: [{ type: 'disk' }, { type: 'boot' }]
+	})
+})
+
+test('iOS 只读取本次资源，保留 Android 默认入口，生成可区分平台的项目配置', (t) => {
+	const dir = mkdtempSync(join(tmpdir(), 'tao-packx-ios-'))
+	t.after(() => rmSync(dir, { recursive: true, force: true }))
+	writeFileSync(
+		join(dir, 'manifest.json'),
+		'{"appid":"__UNI__123","app-ios":{"distribute":{"bundleId":"com.example.ios"}}}'
+	)
+	assert.equal(projectInfo(dir).bundle, 'com.example.ios')
+	assert.equal(projectInfo(dir).packageName, 'dev.taopackx.app__uni__123')
+	const root = join(dir, 'unpackage/resources/app-ios/__UNI__123')
+	mkdirSync(join(root, 'www/bytes'), { recursive: true })
+	writeFileSync(join(root, 'www/app-service.js'), '')
+	const file = join(root, 'www/manifest.json')
+	const manifest = { id: '__UNI__123', 'uni-app-x': { vapor: true, compilerVersion: '5.38' } }
+	writeFileSync(file, JSON.stringify(manifest))
+	assert.deepEqual(readExport(dir, 0, 'ios'), { resources: root, manifest })
+	assert.throws(() => readExport(dir, 0), /Android/)
+	utimesSync(file, new Date(0), new Date(0))
+	assert.throws(() => readExport(dir, Date.now(), 'ios'), /旧包/)
+	const target = {
+		name: 'PackX',
+		sources: [join(dir, '有空格 "name".swift')],
+		resources: [],
+		libraries: [],
+		embed: [],
+		depends: [],
+		settings: {}
+	}
+	const path = writeProject(dir, [target], '15.0')
+	const pbx = readFileSync(join(path, 'project.pbxproj'), 'utf8')
+	assert.match(pbx, /SUPPORTED_PLATFORMS.*iphoneos/)
+	assert.match(pbx, /PBXSourcesBuildPhase/)
+	assert.ok(pbx.includes(JSON.stringify(target.sources[0])))
+	assert.match(
+		readFileSync(join(path, 'xcshareddata/xcschemes/PackX-Archive.xcscheme'), 'utf8'),
+		/ArchiveAction/
+	)
+})

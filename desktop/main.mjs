@@ -7,6 +7,7 @@ import { pathToFileURL } from 'node:url'
 const engine = app.isPackaged ? join(process.resourcesPath, 'engine') : app.getAppPath()
 const platform = import(pathToFileURL(join(engine, 'platform.mjs')))
 const project = import(pathToFileURL(join(engine, 'project.mjs')))
+const ios = import(pathToFileURL(join(engine, 'ios.mjs')))
 const mac = process.platform === 'darwin'
 let win
 let busy = false
@@ -55,6 +56,7 @@ ipcMain.handle('defaults', async () => {
 	const { host, sdkVersion } = await platform
 	return {
 		version: app.getVersion(),
+		mac,
 		ide: process.env.HBUILDERV_PATH || host().ide,
 		home:
 			process.env.TAO_PACKX_HOME ||
@@ -65,23 +67,30 @@ ipcMain.handle('defaults', async () => {
 })
 
 ipcMain.handle('pick', async (_, kind, current) => {
-	const extensions = { icon: ['png', 'jpg', 'jpeg'], store: ['keystore', 'jks', 'p12', 'pfx'] }[
-		kind
-	]
+	const extensions = {
+		icon: ['png', 'jpg', 'jpeg'],
+		store: ['keystore', 'jks', 'p12', 'pfx'],
+		profile: ['mobileprovision']
+	}[kind]
+	const pickerName = { icon: '应用图标', profile: 'iOS 描述文件', store: 'Android 签名文件' }[kind]
 	const file = extensions || (kind === 'ide' && mac)
 	const { filePaths } = await dialog.showOpenDialog(win, {
 		defaultPath: current && existsSync(current) ? current : undefined,
 		properties: file ? ['openFile'] : ['openDirectory', 'createDirectory'],
-		filters: extensions ? [{ name: kind === 'icon' ? '应用图标' : '签名文件', extensions }] : []
+		filters: extensions ? [{ name: pickerName, extensions }] : []
 	})
 	return filePaths[0]
 })
 
-ipcMain.handle('check', async (_, { home, ide }) => {
+ipcMain.handle('check', async (_, { home, ide, platform: target }) => {
 	const { toolchain, builder } = await platform
 	const state = { tools: toolchain(join(home, '.local')).ready }
 	try {
 		builder(ide)
+		if (target === 'ios') {
+			const { iosEnvironment } = await ios
+			state.tools = iosEnvironment(home).ready
+		}
 	} catch (error) {
 		state.error = error.message
 	}
@@ -104,19 +113,28 @@ ipcMain.handle('run', async (_, action, config) => {
 	const env = { ...process.env, ELECTRON_RUN_AS_NODE: '1', TAO_PACKX_HOME: home }
 	const args = []
 	const setup = action === 'setup'
+	const target = config.platform || 'android'
+	if (!['android', 'ios'].includes(target)) throw new Error('不支持的打包平台')
+	if (target === 'ios' && !mac) throw new Error('iOS 本地打包需要 macOS 和 Xcode')
+	args.push('--platform', target)
 	if (!setup) {
 		if (!isAbsolute(project) || !isAbsolute(output)) throw new Error('请选择项目目录和输出目录')
 		env.HBUILDERV_PATH = ide
 		env.TAO_PACKX_OUTPUT = output
-		args.push(project, '--package', packageName)
+		args.push(project)
 		if (icon) args.push('--icon', resolve(project, icon))
-		if (online) args.push('--online')
-		if (sign) {
-			args.push('--sign')
-			env.TAO_PACKX_STORE = config.store
-			env.TAO_PACKX_ALIAS = config.alias
-			env.TAO_PACKX_STORE_PASSWORD = config.storePassword
-			env.TAO_PACKX_KEY_PASSWORD = config.keyPassword
+		if (target === 'ios') {
+			args.push('--bundle', config.bundle, '--profile', config.profile)
+		} else {
+			args.push('--package', packageName)
+			if (online) args.push('--online')
+			if (sign) {
+				args.push('--sign')
+				env.TAO_PACKX_STORE = config.store
+				env.TAO_PACKX_ALIAS = config.alias
+				env.TAO_PACKX_STORE_PASSWORD = config.storePassword
+				env.TAO_PACKX_KEY_PASSWORD = config.keyPassword
+			}
 		}
 	}
 	resultFile = null

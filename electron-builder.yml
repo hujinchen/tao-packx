@@ -13,6 +13,8 @@ extraResources:
       - project.mjs
       - native.mjs
       - modules.mjs
+      - ios.mjs
+      - ios/**/*
       - android/*.gradle
       - android/gradle.properties
       - android/app/build.gradle
@@ -23,6 +25,9 @@ extraResources:
       - '@xmldom/xmldom/**/*'
       - adm-zip/**/*
       - jsonc-parser/**/*
+      - plist/**/*
+      - base64-js/**/*
+      - xmlbuilder/**/*
 win:
   icon: desktop/icon.png
   target: nsis

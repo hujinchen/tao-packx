@@ -2,15 +2,47 @@ const api = window.taoPackX
 const $ = (id) => document.getElementById(id)
 const defaults = await api.defaults()
 const saved = JSON.parse(localStorage.getItem('preferences') || '{}')
-const names = ['project', 'packageName', 'icon', 'output', 'home', 'ide', 'alias', 'store']
+const names = [
+	'project',
+	'platform',
+	'packageName',
+	'bundle',
+	'profile',
+	'icon',
+	'output',
+	'home',
+	'ide',
+	'alias',
+	'store'
+]
 const steps = [...document.querySelectorAll('li')]
 let state,
 	running = false
 for (const name of names) $(name).value = saved[name] ?? defaults[name] ?? ''
+$('platform').value = saved.platform === 'ios' && defaults.mac ? 'ios' : 'android'
+$('platform').querySelector('[value="ios"]').disabled = !defaults.mac
+if (!defaults.mac) $('platform').querySelector('[value="ios"]').textContent = 'iOS（需 macOS）'
 $('online').checked = saved.online ?? true
 $('version').textContent = 'Tao PackX ' + defaults.version
 let home = $('home').value
 let ide = $('ide').value
+function updatePlatform() {
+	const ios = $('platform').value === 'ios'
+	$('iosFields').hidden = $('iosFields').disabled = !ios
+	for (const id of ['androidPackage', 'androidSigning']) $(id).hidden = $(id).disabled = ios
+	$('revealLabel').textContent = ios ? '查看 IPA' : '查看 APK'
+	steps[1].textContent = ios ? '构建并签名 IPA' : '构建 Release APK'
+	$('environmentHint').textContent = ios
+		? '需安装完整 Xcode 并完成首次启动配置。工具会下载匹配的 iOS Vapor SDK 到工作目录的 .local 下。'
+		: '工具链、缓存和测试密钥保存在此目录的 .local 下。复用旧签名时，选择原打包工具根目录。'
+	$('reveal').hidden = true
+}
+$('platform').onchange = async () => {
+	updatePlatform()
+	localStorage.setItem('preferences', JSON.stringify(config()))
+	log((await check()) + '\n')
+}
+updatePlatform()
 function config() {
 	const values = Object.fromEntries(names.map((name) => [name, $(name).value.trim()]))
 	return { ...values, home, ide, online: $('online').checked }
@@ -27,12 +59,15 @@ function status(message, type = '') {
 	$('status').className = type
 }
 async function check() {
-	state = await api.check({ home, ide })
+	const ios = $('platform').value === 'ios'
+	state = await api.check({ home, ide, platform: $('platform').value })
 	const ready = !state.error && state.tools
 	$('health').className = ready ? 'ready' : 'missing'
 	$('health').textContent = ready ? '环境就绪' : '环境待配置'
 	$('start').querySelector('span').textContent = state.error
-		? '配置 HBuilder V'
+		? ios
+			? '配置 iOS 环境'
+			: '配置 HBuilder V'
 		: !state.tools
 			? '安装工具链'
 			: '开始打包'
@@ -44,7 +79,9 @@ async function check() {
 	return (
 		state.error ||
 		(!state.tools
-			? '首次使用需联网安装 JDK、Gradle 和 Android SDK，约 900 MB。'
+			? ios
+				? '首次使用需下载 iOS Vapor SDK，约 742 MB。'
+				: '首次使用需联网安装 JDK、Gradle 和 Android SDK，约 900 MB。'
 			: '环境就绪，等待开始打包。')
 	)
 }
@@ -56,6 +93,7 @@ async function readProject(changed) {
 	$('project').setCustomValidity(path && !data ? '请选择包含 manifest.json 的项目目录' : '')
 	if (changed) {
 		$('packageName').value = data?.packageName || ''
+		$('bundle').value = data?.bundle || ''
 		$('icon').value = data?.tao ? 'static/image/tao-logo.png' : ''
 	}
 }
@@ -141,7 +179,7 @@ async function run(action) {
 	const setup = action === 'setup'
 	const values = config()
 	localStorage.setItem('preferences', JSON.stringify(values))
-	if (!setup && $('sign').checked) {
+	if (!setup && values.platform === 'android' && $('sign').checked) {
 		Object.assign(values, {
 			sign: true,
 			storePassword: $('storePassword').value,
@@ -151,6 +189,7 @@ async function run(action) {
 	}
 	$('reveal').hidden = true
 	$('start').disabled = $('fields').disabled = $('preferences').disabled = true
+	$('platform').disabled = true
 	$('log').textContent = ''
 	$('start').querySelector('span').textContent = setup ? '正在准备环境…' : '正在打包…'
 	steps.forEach((item) => (item.className = ''))
@@ -184,6 +223,7 @@ async function run(action) {
 		tick()
 		steps.forEach((item) => item.classList.remove('active'))
 		$('fields').disabled = $('preferences').disabled = running = false
+		$('platform').disabled = false
 		const hint = await check()
 		if (setup && state.error) log(hint + '\n')
 	}

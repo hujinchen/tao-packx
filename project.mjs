@@ -7,6 +7,7 @@ export const sdkVersion = '5.38.2026112503-alpha'
 export function projectInfo(dir) {
 	const data = parse(readFileSync(join(dir, 'manifest.json'), 'utf8'))
 	const android = data?.['app-android']?.distribute
+	const ios = data?.['app-ios']?.distribute
 	const tao = data?.appid === '__UNI__A944F1E' && existsSync(join(dir, 'static/image/tao-logo.png'))
 	const id = data?.appid?.replace(/[^a-zA-Z0-9_]/g, '_').toLowerCase()
 	return {
@@ -16,6 +17,7 @@ export function projectInfo(dir) {
 			android?.packagename ||
 			android?.packageName ||
 			(tao ? 'dev.taopackx.taounix' : id ? 'dev.taopackx.app' + id : ''),
+		bundle: ios?.bundleId || ios?.bundleid || '',
 		tao
 	}
 }
@@ -26,9 +28,10 @@ export function validatePackage(name) {
 	}
 }
 
-export function readExport(project, start) {
-	const dir = join(project, 'unpackage/resources/app-android')
-	if (!existsSync(dir)) throw new Error('HBuilder V 没有导出 Android 资源')
+export function readExport(project, start, platform = 'android') {
+	const label = platform === 'ios' ? 'iOS' : 'Android'
+	const dir = join(project, 'unpackage/resources/app-' + platform)
+	if (!existsSync(dir)) throw new Error('HBuilder V 没有导出 ' + label + ' 资源')
 	const candidates = readdirSync(dir).filter((name) => {
 		const file = join(dir, name, 'www/manifest.json')
 		return existsSync(file) && statSync(file).mtimeMs >= start
@@ -46,7 +49,7 @@ export function readExport(project, start) {
 		!existsSync(join(www, 'bytes')) ||
 		!existsSync(join(www, 'app-service.js'))
 	)
-		throw new Error('当前模板仅支持 uni-app x 5.38 Android Vapor 字节码项目')
+		throw new Error('当前模板仅支持 uni-app x 5.38 ' + label + ' Vapor 字节码项目')
 	return { resources, manifest: m }
 }
 

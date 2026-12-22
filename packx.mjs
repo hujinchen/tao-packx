@@ -1,36 +1,21 @@
-import { spawnSync } from 'node:child_process'
 import { existsSync, mkdirSync, copyFileSync, writeFileSync, cpSync } from 'node:fs'
 import { resolve, join } from 'node:path'
 import { parseArgs } from 'node:util'
-import { validatePackage, readExport, verifyApk, projectInfo } from './project.mjs'
-import { builder, host, toolchain } from './platform.mjs'
+import { validatePackage, verifyApk, projectInfo } from './project.mjs'
+import { run, exportApp, toolchain } from './platform.mjs'
 import { prepareNative, verifyRegistration } from './native.mjs'
 
 const root = import.meta.dirname
 const workspace = process.env.TAO_PACKX_HOME || root
 const local = join(workspace, '.local')
 
-function run(program, args, options = {}) {
-	const result = spawnSync(program, args, {
-		windowsHide: true,
-		encoding: 'utf8',
-		stdio: 'inherit',
-		maxBuffer: 32 * 1024 * 1024,
-		...options
-	})
-	if (result.error) throw result.error
-	if (result.status !== 0) {
-		if (result.stderr) console.error(result.stderr)
-		if (result.stdout) console.error(result.stdout.slice(-1800))
-		throw new Error(program + ' 执行失败，退出码 ' + result.status)
-	}
-	return result.stdout
-}
-
-function main() {
+async function main() {
 	const { positionals, values } = parseArgs({
 		allowPositionals: true,
 		options: {
+			platform: { type: 'string', default: 'android' },
+			bundle: { type: 'string' },
+			profile: { type: 'string' },
 			package: { type: 'string' },
 			icon: { type: 'string' },
 			online: { type: 'boolean' },
@@ -40,7 +25,7 @@ function main() {
 	})
 	if (values.help || positionals.length !== 1) {
 		console.log(
-			'node packx.mjs <项目目录> [--package dev.taopackx.demo] [--icon 项目内.png] [--online] [--sign]'
+			'Android: node packx.mjs <项目目录> [--package dev.taopackx.demo] [--icon 项目内.png] [--online] [--sign]\niOS (Mac): node packx.mjs <项目目录> --platform ios --bundle com.example.demo --profile app.mobileprovision [--icon 项目内.png]'
 		)
 		if (!values.help) process.exitCode = 1
 		return
@@ -48,6 +33,25 @@ function main() {
 	const begin = Date.now()
 	const project = resolve(positionals[0])
 	if (!existsSync(join(project, 'manifest.json'))) throw new Error('项目目录缺少 manifest.json')
+	if (!['android', 'ios'].includes(values.platform))
+		throw new Error('--platform 只支持 android 或 ios')
+	if (values.platform === 'ios') {
+		if (values.package || values.sign || values.online)
+			throw new Error(
+				'iOS 请使用 --bundle 和 --profile；--package、--sign、--online 仅用于 Android'
+			)
+		const { buildIos } = await import('./ios.mjs')
+		await buildIos({
+			project,
+			bundle: values.bundle || projectInfo(project).bundle,
+			profile: values.profile,
+			icon: values.icon && resolve(project, values.icon),
+			workspace
+		})
+		return
+	}
+	if (values.bundle || values.profile)
+		throw new Error('--bundle 和 --profile 需要同时指定 --platform ios')
 	const packageName = values.package ?? projectInfo(project).packageName
 	validatePackage(packageName)
 	const icon = values.icon && resolve(project, values.icon)
@@ -67,19 +71,9 @@ function main() {
 	}
 	const { javaHome, java, tools, gradle, aapt, aapt2, zipalign, ready } = toolchain(local)
 	if (!ready) throw new Error('请先在环境设置中安装工具链，命令行可执行 node setup.mjs')
-	const { program, args: prefix } = builder(process.env.HBUILDERV_PATH || host().ide)
 	const env = { ...process.env }
 	delete env.ELECTRON_RUN_AS_NODE
-	const cliEnv = { ...env, VSCODE_DEV: '' }
-	for (const key of Object.keys(cliEnv)) if (key.startsWith('TAO_PACKX_')) delete cliEnv[key]
-	if (!host().mac) cliEnv.ELECTRON_RUN_AS_NODE = '1'
-	const cli = (...args) => run(program, [...prefix, ...args], { env: cliEnv })
-	process.send?.({ step: 1 })
-	console.log('[1/3] HBuilder V 本地导出', project)
-	cli('project', 'open', '--path', project)
-	const start = Date.now()
-	cli('publish', 'app-android', '--type', 'appResource', '--project', project)
-	const { resources, manifest } = readExport(project, start)
+	const { resources, manifest } = exportApp(project, 'android')
 	const signing = values.sign ? 'signed' : 'test'
 	const nativeDir = join(local, 'build', packageName, signing, 'native')
 	const native = prepareNative(project, resources, manifest, nativeDir)
@@ -165,7 +159,7 @@ function main() {
 }
 
 try {
-	main()
+	await main()
 } catch (error) {
 	console.error('打包失败', error.message)
 	process.exitCode = 1

@@ -1,6 +1,8 @@
 # Tao PackX · tao-packx
 
-在 Windows 和 macOS 上为 uni-app x Vapor 项目生成 Android Release APK。通过 HBuilder V 的 `publish app-android --type appResource` 导出资源，使用匹配的 DCloud 原生 SDK 和 Gradle 在本机构建。全程不调用云打包。暂不生成 iOS 安装包。
+为 uni-app x 5.38 Vapor 字节码项目生成 Android Release APK 或 iOS IPA。Android 支持 Windows 和 macOS；iOS 需要 macOS、完整 Xcode 和有效的苹果签名资料。通过 HBuilder V 导出资源，使用匹配的 DCloud 原生 SDK 在本机构建，不调用云打包。
+
+仓库源码已接入 iOS；下文现有 `1.1.0` 安装包是此前的 Android 版本，需要从当前源码重新构建桌面版才能使用 iOS 入口。
 
 ## 从旧版升级
 
@@ -10,11 +12,11 @@
 
 在 `dist` 下按系统选择安装包。桌面版自带 Node 运行时，仍需自行安装 [HBuilder V](https://www.dcloud.io/hbuilderv.html) **5.38.2026112503-alpha** 和项目自身依赖。
 
-| 系统 | 文件 | 安装方式 |
-| --- | --- | --- |
-| Windows 10、11 x64 | `TaoPackX-1.1.0-win-x64.exe` | 双击运行安装向导 |
-| macOS 13+，Intel | `TaoPackX-1.1.0-mac-x64.zip` | 用系统归档实用工具解压，拖动 Tao PackX.app 到“应用程序” |
-| macOS 13+，Apple 芯片 | `TaoPackX-1.1.0-mac-arm64.zip` | 同上 |
+| 系统                  | 文件                           | 安装方式                                                |
+| --------------------- | ------------------------------ | ------------------------------------------------------- |
+| Windows 10、11 x64    | `TaoPackX-1.1.0-win-x64.exe`   | 双击运行安装向导                                        |
+| macOS 13+，Intel      | `TaoPackX-1.1.0-mac-x64.zip`   | 用系统归档实用工具解压，拖动 Tao PackX.app 到“应用程序” |
+| macOS 13+，Apple 芯片 | `TaoPackX-1.1.0-mac-arm64.zip` | 同上                                                    |
 
 当前为内部测试包，Windows 未配置发布者签名，Mac 未用 Developer ID 签名和公证，系统可能拦截启动。可用同目录下的 `SHA256SUMS.txt` 核对文件。Windows 11 已使用 1.1.0 桌面构建产物中的引擎完成 APK 构建。Windows 10 未实机测试。两种 Mac 包已检查架构、执行权限、链接、资源和压缩包完整性，尚未实机运行。
 
@@ -26,6 +28,35 @@
 4. 选择项目目录，核对自动填写的 Android 包名，按需选择图标和输出目录。选择原 Tao Unix 示例项目时沿用快捷脚本的包名和图标。桌面版默认输出到用户下载目录的 `Tao PackX` 文件夹。
 5. 选择测试签名或自有签名。自有签名需提供签名文件、密钥别名、证书库密码和密钥密码。应用会记录路径、包名、别名和联网选项，密码仅传给本次构建进程，重新打包需再次输入。
 6. 第一次保持“允许 Gradle 联网下载依赖”勾选，点击“开始打包”。依赖齐全后可取消勾选。成功后点击“查看 APK”定位成品。构建时请勿同时用命令行打包同一项目。
+
+## iOS 打包（Mac）
+
+1. 安装完整 Xcode，首次打开完成许可和组件安装。在 Xcode → Settings → Components 中确认 iOS 平台支持可用；仅安装 Command Line Tools 不够。终端应使用正确的 `xcode-select` 开发者目录。
+2. 在“钥匙串访问”导入苹果开发或分发证书，确保证书下包含私钥。从 Apple Developer 下载有效的 `.mobileprovision` 描述文件，Bundle ID、证书、能力和设备必须与应用匹配。工具不会创建或更新苹果账号、证书和描述文件。
+3. 在“打包配置”右上角切换到 iOS，在“环境设置”中选择匹配的 HBuilder V 并安装工具链。首次下载约 742 MB 的 iOS Vapor SDK，校验 SHA-256 后存到工作目录 `.local/ios-sdk`，不需要 Android 工具链。
+4. 选择项目，填写 Bundle ID、描述文件和输出目录，可选 PNG/JPEG 图标，点击“开始打包”。工具导出本次 iOS 资源，再编译原生模块、归档、签名导出 IPA，最后检查签名和应用资源。成功后点击“查看 IPA”。钥匙串首次使用私钥时可能需要系统授权。
+
+分发方式从描述文件自动识别：开发包为 `debugging`，Ad Hoc 为 `release-testing`，企业内部分发为 `enterprise`，App Store 为 `app-store-connect`。开发包和 Ad Hoc 包只能安装到描述文件登记的设备；App Store 包需通过 App Store Connect / TestFlight / App Store 分发。iOS 没有工具自动生成的 Android 式测试签名。
+
+命令行使用方式：
+
+```sh
+node setup.mjs --platform ios
+node packx.mjs /path/to/project --platform ios \
+  --bundle com.example.demo \
+  --profile /path/to/app.mobileprovision \
+  --icon static/icon.png
+```
+
+省略 `--bundle` 时读取项目 `app-ios.distribute.bundleId`（或 `bundleid`）；项目未配置时必须手动填写。`--profile` 必填。输出示例为 `output/com.example.demo-10000-release-testing.ipa`；桌面版与 Android 共用输出目录设置，也可用 `TAO_PACKX_OUTPUT` 指定。`--package`、`--online` 和 `--sign` 仅适用于 Android。同标识、版本和分发方式的成功构建会覆盖同名 IPA，失败保留上次成品。
+
+当前支持基础模块，以及 SDK 自带源码和依赖的网络、图片选择与预览、视频、音频、相机、文件、WebView、Canvas 等模块；按导出 manifest 选择 Swift 源码和链接库。UTS 插件从本次导出的 `uni_modules/<插件>/utssdk/app-ios` 读取，编译 `src`，接入自带的 Frameworks、Libs、Resources、系统 frameworks、最低 iOS 版本和注册配置。插件之间根据 Swift import 建立依赖。
+
+项目根目录、`nativeResources/ios` 和插件的 `Info.plist`、`UTS.entitlements`、`PrivacyInfo.xcprivacy` 会合并；项目及插件的 `Resources` 会复制到主应用。能力、隐私用途说明和第三方配置由项目提供。支付、地图/定位、登录、分享、推送、广告、认证等需要账号或专用原生配置的模块，以及依赖 CocoaPods 的插件尚未适配，会报错停止。付费加密 UTS 插件、App Extension 和自定义原生工程不在当前支持范围。
+
+构建目录为 `.local/build/ios/<Bundle ID>`，包含生成的 Xcode 工程、原生配置、归档和中间产物，可能含第三方配置及本机路径，请勿公开。工具会将选择的描述文件复制到 macOS 的标准 Provisioning Profiles 目录供手动签名使用。打包同一项目请串行执行。
+
+[官方 iOS 原生集成说明](https://doc.dcloud.net.cn/uni-app-x/native/use/ios.html) · [iOS SDK 下载](https://doc.dcloud.net.cn/uni-app-x/native/download/ios.html)
 
 ## 桌面版开发与构建
 
@@ -91,14 +122,14 @@ node packx.mjs "D:\App\我的项目" --package com.example.demo
 
 按导出 manifest 的 `app-android.distribute.modules` 装配 SDK 和传递依赖。详见 [模块映射](./modules.mjs) 和 [Gradle 模板](./android/app/build.gradle)。支持图片、视频、音频、扫码、相机、WebView、富文本、文件、网络、Cronet、蓝牙、传感器、日历、定位、地图、支付、登录、分享、基础推送等。
 
-| 服务 | 项目配置 |
-| --- | --- |
-| 定位和地图 | `uni-location.system` 使用系统定位。腾讯服务填写 `uni-location.tencent.key` 或 `uni-map.tencent.key`，共用 TencentMapSDK 元数据 |
-| 支付 | `uni-payment.alipay` 或 `uni-payment.wxpay.appid` |
-| 微信登录和分享 | `uni-oauth.weixin.appid`、`uni-share.weixin.appid`，同一应用的微信 appid 应一致 |
-| 国内基础推送 | 开启 `uni-push`，在 `nativeResources/android/manifestPlaceholders.json` 提供 `PUSH_APPID`。可用字符串 `dcloud_unipush_auto_notification` 控制自动通知，默认 false |
+| 服务           | 项目配置                                                                                                                                                          |
+| -------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| 定位和地图     | `uni-location.system` 使用系统定位。腾讯服务填写 `uni-location.tencent.key` 或 `uni-map.tencent.key`，共用 TencentMapSDK 元数据                                   |
+| 支付           | `uni-payment.alipay` 或 `uni-payment.wxpay.appid`                                                                                                                 |
+| 微信登录和分享 | `uni-oauth.weixin.appid`、`uni-share.weixin.appid`，同一应用的微信 appid 应一致                                                                                   |
+| 国内基础推送   | 开启 `uni-push`，在 `nativeResources/android/manifestPlaceholders.json` 提供 `PUSH_APPID`。可用字符串 `dcloud_unipush_auto_notification` 控制自动通知，默认 false |
 
-第三方服务的账号、密钥与签名绑定仍需由开发者提供。暂未适配厂商推送、FCM、广告、一键登录、实人认证和需要云端解密的插件。未提供对应 AAR 的模块会列出缺失文件并停止。此版本只生成 Android APK。
+第三方服务的账号、密钥与签名绑定仍需由开发者提供。暂未适配厂商推送、FCM、广告、一键登录、实人认证和需要云端解密的插件。未提供对应 AAR 的模块会列出缺失文件并停止。此节描述 Android 模块；iOS 支持范围见上方说明。
 
 ## 验证
 
