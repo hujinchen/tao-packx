@@ -1,0 +1,13 @@
+.local/
+.tao-packx-android/
+node_modules/
+dist/
+output/
+android/.gradle/
+android/.kotlin/
+android/build/
+android/app/build/
+*.jks
+*.keystore
+*.p12
+.env

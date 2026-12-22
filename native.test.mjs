@@ -1,0 +1,161 @@
+import test from 'node:test'
+import assert from 'node:assert/strict'
+import { mkdtempSync, mkdirSync, readFileSync, writeFileSync, rmSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { dirname, join } from 'node:path'
+import AdmZip from 'adm-zip'
+import { prepareNative, verifyRegistration } from './native.mjs'
+import { resolveModules } from './modules.mjs'
+import { readExport, projectInfo } from './project.mjs'
+
+function fixture(t, distribute = {}) {
+	const project = mkdtempSync(join(tmpdir(), 'tao-packx 原生-'))
+	t.after(() => rmSync(project, { recursive: true, force: true }))
+	const root = 'unpackage/resources/app-android/'
+	const dir = join(project, 'build/native')
+	const put = (name, value) => {
+		const path = join(project, name)
+		mkdirSync(dirname(path), { recursive: true })
+		writeFileSync(
+			path,
+			typeof value === 'object' && !Buffer.isBuffer(value) ? JSON.stringify(value) : value
+		)
+	}
+	const manifest = {
+		id: '__UNI__123',
+		'uni-app-x': { vapor: true, compilerVersion: '5.38' },
+		'app-android': { distribute }
+	}
+	const www = root + manifest.id + '/www/'
+	put(www + 'manifest.json', manifest)
+	put(www + 'app-service.js', '')
+	put(www + 'bytes/app.bytes', '')
+	const plugin = (id, name, data) =>
+		put(root + 'uni_modules/' + id + '/utssdk/app-android/' + name, data)
+	const plan = () => {
+		const { resources, manifest } = readExport(project, 0)
+		return prepareNative(project, resources, manifest, dir)
+	}
+	return { project, dir, put, plugin, plan }
+}
+
+test('项目包名优先，缺省时由 AppID 生成，未导出的插件不参与构建', (t) => {
+	const { project, put, plan } = fixture(t)
+	put('manifest.json', '{// demo\n"appid":"__UNI__123"}')
+	assert.equal(projectInfo(project).packageName, 'dev.taopackx.app__uni__123')
+	put('manifest.json', { 'app-android': { distribute: { packagename: 'com.demo.app' } } })
+	assert.equal(projectInfo(project).packageName, 'com.demo.app')
+	put('uni_modules/unused/utssdk/app-android/config.json', 'invalid')
+	assert.deepEqual(plan().plugins, [])
+})
+
+test('读取导出插件、模块依赖、注册、Maven、资源及清单，保留原始文件', (t) => {
+	const { plugin, plan, put, dir, project } = fixture(t, {
+		minSdkVersion: 24,
+		permissions: ['android.permission.CAMERA']
+	})
+	put('AndroidManifest.xml', '<manifest package="com.example"><application/></manifest>')
+	put('nativeResources/android/manifestPlaceholders.json', { api_key: 'demo' })
+	plugin('demo', 'config.json', {
+		minSdkVersion: '26',
+		abis: ['arm64-v8a'],
+		hooksClass: 'com.demo.Hook',
+		components: [{ name: 'demo', class: 'com.demo.View' }],
+		dependencies: ['x:y:1.0', { id: 'a:b', source: "implementation('a:b:2.0')" }],
+		permissions: ['<uses-permission android:name="android.permission.CAMERA"/>'],
+		project: {
+			plugins: ['com.demo.build'],
+			dependencies: ['com.demo:build:1'],
+			repositories: ["maven { url 'https://example.org/repo' }"]
+		},
+		utsMethodRegister: 'uts.sdk.modules.demo.UniUTSMethodRegister'
+	})
+	plugin('demo', 'src/index.kt', 'package uts.sdk.modules.demo\nimport uts.sdk.modules.other.*')
+	plugin('demo', 'AndroidManifest.xml', '<manifest package="com.demo"><application/></manifest>')
+	plugin('other', 'src/index.kt', 'package uts.sdk.modules.other')
+	plugin('other', 'config.json', '{// test\n "minSdkVersion":21,}')
+	const data = plan()
+	assert.deepEqual(data.abis, ['arm64-v8a'])
+	assert.equal(data.minSdk, 26)
+	assert.equal(data.placeholders.api_key, 'demo')
+	assert.ok(data.hooks.includes('com.demo.Hook'))
+	assert.equal(data.components[0].class, 'com.demo.View')
+	assert.deepEqual(data.repositories, ['https://example.org/repo'])
+	const demo = data.plugins.find((p) => p.id === 'demo')
+	assert.equal(demo.namespace, 'com.demo')
+	assert.deepEqual(demo.depends, ['other'])
+	assert.deepEqual(demo.maven, ['x:y:1.0', 'a:b:2.0'])
+	assert.deepEqual(demo.classpath, ['com.demo:build:1'])
+	assert.match(readFileSync(join(project, 'AndroidManifest.xml'), 'utf8'), /package=/)
+	assert.doesNotMatch(readFileSync(data.overlay, 'utf8'), /package=/)
+	const main = readFileSync(join(dir, 'AndroidManifest.xml'), 'utf8')
+	assert.equal(main.match(/android.permission.CAMERA/g).length, 1)
+	assert.match(main, /READ_PHONE_STATE.*tools:node="remove"/)
+	put(
+		'build/generated/utsAutoRegister/release/java/io/dcloud/uts/generated/StaticUTSAutoRegister.java',
+		''
+	)
+	assert.throws(() => verifyRegistration(dir, data.plugins), /demo 未生成/)
+})
+
+test('去重本地库，读取 AAR 的 JNI、显式权限，检查独立 SO 和 ABI 交集', (t) => {
+	const { plugin, plan } = fixture(t)
+	const zip = new AdmZip()
+	zip.addFile('jni/arm64-v8a/libdemo.so', Buffer.from('demo'))
+	zip.addFile(
+		'AndroidManifest.xml',
+		Buffer.from(
+			'<manifest xmlns:android="http://schemas.android.com/apk/res/android"><uses-permission android:name="android.permission.READ_PHONE_STATE"/></manifest>'
+		)
+	)
+	plugin('demo', 'libs/demo.aar', zip.toBuffer())
+	plugin('demo', 'libs/arm64-v8a/libtest.so', 'test')
+	plugin('demo', 'libs/demo.jar', 'jar')
+	plugin('other', 'libs/duplicate.jar', 'jar')
+	const data = plan()
+	assert.equal(data.libraries.length, 2)
+	assert.equal(data.phoneState, true)
+	assert.deepEqual(data.abis, ['arm64-v8a'])
+	assert.deepEqual(data.soFiles.sort(), ['arm64-v8a/libdemo.so', 'arm64-v8a/libtest.so'])
+	plugin('other', 'config.json', { abis: ['armeabi-v7a'] })
+	assert.throws(plan, /共同 ABI/)
+})
+
+test('配置错误给出插件名，拒绝将任意 Gradle 脚本当作依赖', (t) => {
+	const { plugin, plan } = fixture(t)
+	plugin('bad', 'config.json', '{')
+	assert.throws(plan, /bad.*config.json/)
+	plugin('bad', 'config.json', { dependencies: [{ source: "implementation 'x:y:1'; extra()" }] })
+	assert.throws(plan, /bad.*Maven/)
+	plugin('bad', 'config.json', { project: { repositories: ['mavenLocal()'] } })
+	assert.throws(plan, /bad.*仓库/)
+})
+
+test('官方模块递归补齐依赖并合并同名服务，缺失凭据和冲突配置会停止', () => {
+	const data = resolveModules({
+		'uni-scanCode': {},
+		'uni-share': { weixin: { appid: 'wx' } },
+		'uni-oauth': { weixin: { appid: 'wx' } },
+		'uni-location': {},
+		'uni-payment': { alipay: {} }
+	})
+	for (const name of [
+		'uni-camera',
+		'uni-media',
+		'nativeobj-preview',
+		'uni-location-system',
+		'uni-payment-alipay',
+		'uni-weixin-common'
+	])
+		assert.equal(data.sdkFiles.filter((n) => n === name + '-release.aar').length, 1)
+	assert.equal(data.providers.length, 4)
+	assert.equal(data.placeholders.WX_APPID, 'wx')
+	assert.ok(data.hooks.some((n) => n.endsWith('BarcodeScanning.AppHookProxy')))
+	assert.throws(() => resolveModules({ 'uni-map': { tencent: {} } }), /key/)
+	assert.throws(
+		() => resolveModules({ 'uni-network-cronet': {}, 'uni-network-cronet-gms': {} }),
+		/Cronet/
+	)
+	assert.throws(() => resolveModules({ 'uni-oauth': { weixin: {} } }), /appid/)
+	assert.throws(() => resolveModules({ 'uni-ad': {} }), /尚未适配/)
+})

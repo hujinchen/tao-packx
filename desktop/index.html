@@ -1,0 +1,158 @@
+<!doctype html>
+<html lang="zh-CN">
+	<head>
+		<meta charset="UTF-8" />
+		<meta
+			http-equiv="Content-Security-Policy"
+			content="default-src 'self'; object-src 'none'; base-uri 'none'; form-action 'none'"
+		/>
+		<title>Tao PackX</title>
+		<link rel="stylesheet" href="style.css" />
+		<script type="module" src="renderer.js"></script>
+	</head>
+	<body>
+		<svg xmlns="http://www.w3.org/2000/svg" class="symbols" aria-hidden="true">
+			<symbol id="folder" viewBox="0 0 24 24">
+				<path d="M3 18V6q0-2 2-2h5l2 3h7q2 0 2 2v2M5 20h14l3-9H6l-3 8z" />
+			</symbol>
+			<symbol id="settings" viewBox="0 0 24 24">
+				<path
+					d="m10 3 4 0 .7 2.3 2 .97L19 5.7l2 3.4-1.8 1.8v2.3l1.8 1.7-2 3.5-2.4-.7-1.9 1-.7 2.3h-4l-.7-2.3-2-1-2.3.7-2-3.5 1.8-1.7v-2.3L3 9.1l2-3.4 2.3.57 2-.97Z"
+				/>
+				<circle cx="12" cy="12" r="3.2" />
+			</symbol>
+			<symbol id="copy" viewBox="0 0 24 24">
+				<rect x="8" y="8" width="12" height="13" rx="2" />
+				<path d="M15 5q0-2-2-2H5Q3 3 3 5v9q0 2 2 2" />
+			</symbol>
+			<symbol id="trash" viewBox="0 0 24 24">
+				<path d="M3 6h18M9 6V3h6v3m-10 0 1 15h12l1-15M10 10v7m4-7v7" />
+			</symbol>
+			<symbol id="terminal" viewBox="0 0 24 24"><path d="m4 6 6 6-6 6m8 0h8" /></symbol>
+			<symbol id="clock" viewBox="0 0 24 24">
+				<circle cx="12" cy="12" r="9" />
+				<path d="M12 7v5l3 2" />
+			</symbol>
+			<symbol id="play" viewBox="0 0 24 24"><path fill="currentColor" d="M6 4v16l14-8z" /></symbol>
+		</svg>
+		<header>
+			<img src="logo.svg" alt="" /><b>Tao PackX</b><span class="tagline">uni-app x 本地打包</span>
+			<button id="preferences">
+				<span id="health">正在检测环境</span><svg><use href="#settings" /></svg>环境设置
+			</button>
+		</header>
+		<main>
+			<section id="config">
+				<h1>
+					打包配置<span class="android"
+						><svg viewBox="0 0 24 24">
+							<path fill="currentColor" stroke="none" d="M1 18a11 11 0 0 1 22 0Z" />
+							<path d="m4 4 4 6m12-6-4 6" />
+							<path stroke="white" stroke-width="2.2" d="M7 14h.1m9.8 0h.1" /></svg
+						>Android</span
+					>
+				</h1>
+				<form id="form">
+					<fieldset id="fields">
+						<label for="project">项目目录<small id="metadata"></small></label>
+						<div class="picker">
+							<input id="project" placeholder="选择 uni-app x 项目目录" required />
+						</div>
+						<label for="packageName">Android 包名</label>
+						<input
+							id="packageName"
+							placeholder="例如 com.example.demo"
+							required
+							pattern="[a-zA-Z][a-zA-Z0-9_]*(\.[a-zA-Z][a-zA-Z0-9_]*)+"
+							title="包名至少包含两段，每段以字母开头"
+						/>
+						<label for="icon">应用图标<small>可选</small></label>
+						<div class="picker">
+							<input id="icon" placeholder="选择 PNG 或 JPEG，留空使用默认图标" />
+						</div>
+						<label for="output">输出目录</label>
+						<div class="picker"><input id="output" required /></div>
+						<label>签名方式</label>
+						<div class="segment">
+							<label><input type="radio" name="sign" id="test" checked />测试签名</label>
+							<label><input type="radio" name="sign" id="sign" />自有签名</label>
+						</div>
+						<fieldset id="keys" hidden disabled>
+							<label for="store">签名文件<small>密码仅用于本次打包</small></label>
+							<div class="picker"><input id="store" placeholder="选择签名文件" required /></div>
+							<label for="alias">密钥别名</label><input id="alias" required />
+							<div class="pair">
+								<div>
+									<label for="storePassword">证书库密码</label
+									><input id="storePassword" type="password" autocomplete="off" required />
+								</div>
+								<div>
+									<label for="keyPassword">密钥密码</label
+									><input id="keyPassword" type="password" autocomplete="off" required />
+								</div>
+							</div>
+						</fieldset>
+						<label class="online"
+							><input id="online" type="checkbox" />允许 Gradle 联网下载依赖</label
+						>
+					</fieldset>
+					<div id="actions">
+						<button id="start" class="primary" disabled>
+							<svg><use href="#play" /></svg><span>开始打包</span>
+						</button>
+					</div>
+				</form>
+			</section>
+			<div class="right">
+				<section id="progress">
+					<h2>
+						构建进度<time
+							><svg><use href="#clock" /></svg><span id="timer">00:00</span></time
+						>
+					</h2>
+					<div class="pipeline">
+						<img src="box.svg" alt="" />
+						<ol>
+							<li>导出项目资源</li>
+							<li>构建 Release APK</li>
+							<li>校验安装包</li>
+						</ol>
+					</div>
+					<div id="status" role="status">
+						<span id="message">等待开始</span
+						><button id="reveal" hidden>
+							<svg><use href="#folder" /></svg>查看 APK
+						</button>
+					</div>
+				</section>
+				<section class="console">
+					<h2>
+						<svg><use href="#terminal" /></svg>运行日志<span id="feedback"></span>
+						<button type="button" id="copyLog" aria-label="复制日志" title="复制日志">
+							<svg><use href="#copy" /></svg>
+						</button>
+						<button type="button" id="clearLog" aria-label="清空日志" title="清空日志">
+							<svg><use href="#trash" /></svg>
+						</button>
+					</h2>
+					<pre id="log" tabindex="0"></pre>
+				</section>
+			</div>
+		</main>
+		<dialog id="environment">
+			<h2>环境设置<small id="version"></small></h2>
+			<form id="options">
+				<label for="ide">HBuilder V</label>
+				<div class="picker"><input id="ide" required /></div>
+				<p id="builderVersion"></p>
+				<label for="home">工作目录</label>
+				<div class="picker"><input id="home" required /></div>
+				<p>工具链、缓存和测试密钥保存在此目录的 .local 下。复用旧签名时，选择原打包工具根目录。</p>
+				<div class="buttons">
+					<button id="install" type="button">安装工具链</button
+					><button id="cancel" type="button">取消</button><button class="primary">保存</button>
+				</div>
+			</form>
+		</dialog>
+	</body>
+</html>

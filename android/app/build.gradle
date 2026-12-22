@@ -1,0 +1,122 @@
+plugins {
+    id 'com.android.application'
+    id 'io.dcloud.uts.kotlin'
+    id 'io.dcloud.uts.auto-register'
+}
+
+def resourcesDir = file(providers.gradleProperty('resourcesDir').get())
+def manifest = new groovy.json.JsonSlurper().parse(new File(resourcesDir, 'www/manifest.json'), 'UTF-8')
+def packageName = providers.gradleProperty('packageName').get()
+def plan = gradle.ext.nativePlan
+plan.plugins.collectMany { it.gradlePlugins }.unique().each { pluginManager.apply(it) }
+def nativeDir = file(providers.gradleProperty('nativeDir').get())
+def json = groovy.json.JsonOutput
+
+def ownSigning = providers.gradleProperty('ownSigning').isPresent()
+def signing = ownSigning ? "signed" : "test"
+layout.buildDirectory.set(rootProject.layout.projectDirectory.dir("../.local/build/$packageName/$signing"))
+def appIcon = providers.gradleProperty('appIcon').orNull
+
+def syncAssets = tasks.register('syncAppAssets', Sync) {
+    inputs.property('appid', manifest.id)
+    from(resourcesDir) { into "apps/${manifest.id}" }
+    into layout.buildDirectory.dir('generated/taopackx/assets')
+}
+
+def syncIcon = tasks.register('syncIcon', Sync) {
+    if (appIcon) {
+        def ext = file(appIcon).withInputStream { it.read() == 0xff ? 'jpg' : 'png' }
+        inputs.property('iconExtension', ext)
+        from(appIcon) {
+            into 'mipmap-nodpi'
+            rename { "taopackx_launcher.$ext" }
+        }
+    }
+    into layout.buildDirectory.dir('generated/taopackx/res')
+}
+
+android {
+    namespace = packageName
+    compileSdk 36
+    defaultConfig {
+        applicationId packageName
+        minSdk plan.minSdk
+        targetSdk 36
+        versionCode manifest.version.code as int
+        versionName manifest.version.name
+        manifestPlaceholders = [appId: manifest.id, appName: manifest.name,
+            icon: appIcon ? '@mipmap/taopackx_launcher' : '@android:drawable/sym_def_app_icon']
+        ndk { abiFilters.addAll(plan.abis) }
+        manifestPlaceholders.putAll(plan.placeholders)
+        manifestPlaceholders['apk.applicationId'] = packageName
+        buildConfigField 'String[]', 'UTSHooksClassArray', '{' + plan.hooks.collect { json.toJson(it) }.join(',') + '}'
+        if (plan.components) buildConfigField 'String', 'UTSRegisterComponents', json.toJson(json.toJson(plan.components))
+        if (plan.providers) buildConfigField 'String', 'UTSRegisterProviders', json.toJson(json.toJson(plan.providers))
+    }
+    buildFeatures { buildConfig = true }
+    if (ownSigning) {
+        signingConfigs {
+            own {
+                storeFile = file(System.getenv('TAO_PACKX_STORE'))
+                storePassword = System.getenv('TAO_PACKX_STORE_PASSWORD')
+                keyAlias = System.getenv('TAO_PACKX_ALIAS')
+                keyPassword = System.getenv('TAO_PACKX_KEY_PASSWORD')
+            }
+        }
+    }
+    buildTypes {
+        release {
+            minifyEnabled false
+            signingConfig = ownSigning ? signingConfigs.own : signingConfigs.debug
+        }
+    }
+    sourceSets.main.manifest.srcFile(new File(nativeDir, 'AndroidManifest.xml'))
+    if (plan.overlay) sourceSets.release.manifest.srcFile(plan.overlay)
+    sourceSets.main.jniLibs.srcDirs(plan.jniDirs)
+    sourceSets.main.res.srcDir(new File(plan.nativeDir, 'res'))
+    sourceSets.main.assets.srcDir(new File(plan.nativeDir, 'assets'))
+    sourceSets.main.assets.srcDir(layout.buildDirectory.dir('generated/taopackx/assets').get().asFile)
+    if (appIcon) sourceSets.main.res.srcDir(layout.buildDirectory.dir('generated/taopackx/res').get().asFile)
+    compileOptions {
+        sourceCompatibility JavaVersion.VERSION_17
+        targetCompatibility JavaVersion.VERSION_17
+    }
+    androidResources {
+        noCompress += ['uni-app-x-framework-vapor', 'uni-app-x-framework-vapor-dev', 'js']
+        ignoreAssetsPattern = '!.svn:!.git:.*:!CVS:!thumbs.db:!picasa.ini:!*.scc:*~'
+    }
+    packaging.jniLibs {
+        pickFirsts += ['lib/*/libstlport_shared.so', 'lib/*/libc++_shared.so']
+        useLegacyPackaging = false
+    }
+}
+
+tasks.named('preBuild') { dependsOn syncAssets, syncIcon }
+
+dependencies {
+    implementation rootProject.sdkLibraries
+    implementation files(plan.libraries)
+    plan.plugins.each { plugin -> implementation project(":uts-${plugin.id}") }
+    plan.maven.each { dep -> implementation dep }
+    if (plan.sdkFiles.contains('uni-push-release.aar')) {
+        implementation('com.getui:gtsdk:3.3.15.0') { exclude group: 'com.getui' }
+    }
+    implementation 'androidx.tracing:tracing-ktx:1.3.0'
+    implementation 'androidx.core:core-ktx:1.10.1'
+    implementation 'androidx.appcompat:appcompat:1.6.1'
+    implementation 'androidx.constraintlayout:constraintlayout:2.2.1'
+    implementation 'androidx.exifinterface:exifinterface:1.3.6'
+    implementation 'com.google.android.material:material:1.10.0'
+    implementation 'androidx.activity:activity-ktx:1.9.2'
+    implementation 'org.jetbrains.kotlin:kotlin-reflect:2.2.0'
+    implementation 'org.jetbrains.kotlinx:kotlinx-coroutines-core:1.7.3'
+    implementation 'org.jetbrains.kotlinx:kotlinx-coroutines-android:1.7.3'
+    ['fresco', 'animated-base', 'animated-gif', 'animated-webp', 'webpsupport', 'imagepipeline', 'drawee', 'middleware'].each {
+        implementation "com.facebook.fresco:$it:3.4.0"
+    }
+    implementation 'com.caverock:androidsvg:1.4'
+    implementation 'com.alibaba:fastjson:1.2.83'
+    implementation 'com.github.getActivity:XXPermissions:18.63'
+    implementation 'androidx.profileinstaller:profileinstaller:1.4.1'
+    implementation 'com.squareup.okhttp3:okhttp:3.12.12'
+}

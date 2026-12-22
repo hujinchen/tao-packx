@@ -1,0 +1,50 @@
+plugins {
+    id 'com.android.library'
+    id 'io.dcloud.uts.kotlin'
+    id 'io.dcloud.uts.auto-register'
+}
+
+def plan = gradle.ext.nativePlan
+def uts = plan.plugins.find { "uts-${it.id}" == project.name }
+uts.gradlePlugins.each { pluginManager.apply(it) }
+// KSP 计算相对路径时要求源码与 Gradle 模块在同一盘符。
+def syncSources = tasks.register('syncUtsSources', Sync) {
+    from new File(uts.folder, 'src')
+    into 'src/main/java'
+    // HBuilder V 5.38 会把单行 manifest 的后续 XML 误拼入 R 的 import。
+    inputs.property('namespace', uts.namespace)
+    filteringCharset = 'UTF-8'
+    filesMatching('index.kt') {
+        filter { line -> line.startsWith("import ${uts.namespace}\"") && line.endsWith('.R') ? "import ${uts.namespace}.R" : line }
+    }
+}
+tasks.named('preBuild') { dependsOn syncSources }
+android {
+    namespace = uts.namespace
+    compileSdk 36
+    defaultConfig {
+        minSdk plan.minSdk
+        ndk { abiFilters.addAll(plan.abis) }
+    }
+    sourceSets.main {
+        manifest.srcFile 'AndroidManifest.xml'
+        res.srcDir new File(uts.folder, 'res')
+        assets.srcDir new File(uts.folder, 'assets')
+    }
+    compileOptions {
+        sourceCompatibility JavaVersion.VERSION_17
+        targetCompatibility JavaVersion.VERSION_17
+    }
+}
+
+dependencies {
+    compileOnly rootProject.sdkLibraries
+    compileOnly files(plan.libraries)
+    compileOnly 'com.alibaba:fastjson:1.2.83'
+    compileOnly 'androidx.core:core-ktx:1.10.1'
+    compileOnly 'org.jetbrains.kotlin:kotlin-reflect:2.2.0'
+    compileOnly 'org.jetbrains.kotlinx:kotlinx-coroutines-core:1.7.3'
+    compileOnly 'org.jetbrains.kotlinx:kotlinx-coroutines-android:1.7.3'
+    uts.maven.each { dep -> implementation dep }
+    uts.depends.each { id -> implementation project(":uts-${id}") }
+}

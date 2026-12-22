@@ -1,0 +1,25 @@
+pluginManagement {
+    repositories {
+        google { content { includeGroupByRegex "com[.]android.*|com[.]google.*|androidx.*" } }
+        mavenCentral()
+        gradlePluginPortal()
+    }
+}
+def nativeDir = file(providers.gradleProperty('nativeDir').get())
+def plan = new groovy.json.JsonSlurper().parse(new File(nativeDir, 'native.json'), 'UTF-8')
+gradle.ext.nativePlan = plan
+dependencyResolutionManagement {
+    repositories {
+        google { content { includeGroupByRegex "com[.]android.*|com[.]google.*|androidx.*|android[.]arch.*" } }
+        mavenCentral()
+        (['https://jitpack.io'] + plan.repositories).unique().each { repo -> maven { url = uri(repo) } }
+        flatDir { dirs "../.local/Android-uni-app-x-vapor-SDK@101542-5.38/plugins" }
+    }
+}
+rootProject.name = 'tao-packx'
+include ':app'
+plan.plugins.each { plugin ->
+    def name = ":uts-${plugin.id}"
+    include name
+    project(name).projectDir = new File(nativeDir, "uts-${plugin.id}")
+}

@@ -1,0 +1,37 @@
+appId: dev.taopackx.desktop
+productName: Tao PackX
+artifactName: TaoPackX-${version}-${os}-${arch}.${ext}
+files:
+  - desktop/**/*
+extraResources:
+  - from: .
+    to: engine
+    filter:
+      - packx.mjs
+      - setup.mjs
+      - platform.mjs
+      - project.mjs
+      - native.mjs
+      - modules.mjs
+      - android/*.gradle
+      - android/gradle.properties
+      - android/app/build.gradle
+      - android/app/src/main/**/*
+  - from: node_modules
+    to: engine/node_modules
+    filter:
+      - '@xmldom/xmldom/**/*'
+      - adm-zip/**/*
+      - jsonc-parser/**/*
+win:
+  icon: desktop/icon.png
+  target: nsis
+nsis:
+  oneClick: false
+  allowToChangeInstallationDirectory: true
+  deleteAppDataOnUninstall: false
+mac:
+  icon: desktop/icon.png
+  category: public.app-category.developer-tools
+  minimumSystemVersion: '13.0'
+  target: dmg
