@@ -66,12 +66,11 @@ node packx.mjs /path/to/project --platform ios \
 npm ci
 npm start
 npm test
-npm run test:desktop
 ```
 
 - Windows 执行 `npm run dist:win` 生成 NSIS 安装程序。随后执行 `npm run dist:mac:zip`，使用刚生成的跨平台应用资源和校验过的两份官方 Electron Mac 运行时生成 ZIP。更新代码后必须先重新生成 Windows 资源。此路径要求应用运行依赖为纯 JavaScript。
 - macOS 也可直接运行 `npm run dist:mac` 构建 x64、arm64 两份 DMG。公开分发前需在对应平台配置代码签名、Mac 公证并实机验证。APK 签名与桌面软件的发布者签名独立。
-- `npm run test:desktop` 需要可用的图形桌面。测试在独立临时目录中运行，无需真实签名文件或 Android SDK。
+- `npm test` 自动运行 `tests/**/*.test.mjs`、`scripts/*.test.mjs` 和 `scripts/*.test.cjs`。其中桌面测试需要图形界面，在独立临时目录中运行，无需真实签名文件或 Android SDK。
 
 ## 命令行使用
 
@@ -104,7 +103,7 @@ node packx.mjs "D:\App\我的项目" --package com.example.demo
 
 1. 运行 `node setup.mjs`，按系统和处理器选择 JDK、Build Tools 和 Platform Tools，联网下载并按固定 SHA-256 校验工具包，保存在 `.local`。不写系统环境变量。若校验失败，请核对下载文件和官方版本。
 2. 用 `--online` 构建一次，缓存 Google Maven、Maven Central、JitPack 依赖。之后可以直接运行默认命令。
-3. 运行 `npm test` 检查原生集成、包名与 APK 校验规则。
+3. 在有图形界面的环境中运行 `npm test`，检查原生集成、包名、APK 校验规则和桌面功能。
 
 工具链使用 JDK 21 运行 Gradle 9.2.1、AGP 9.0.1 和 DCloud 自动注册插件，Java 编译目标为 17。Android 默认最低 API 23，目标 API 36。升级 HBuilder V 时，需要同时核对原生 SDK、Gradle 插件和模块依赖。安装包、缓存和密钥均不应提交到版本库。
 

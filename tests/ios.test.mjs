@@ -4,9 +4,9 @@ import { createHash } from 'node:crypto'
 import { mkdtempSync, mkdirSync, writeFileSync, readFileSync, rmSync, utimesSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { signingInfo, mergePlist } from './ios.mjs'
-import { writeProject } from './ios/xcode.mjs'
-import { readExport, projectInfo } from './project.mjs'
+import { signingInfo, mergePlist } from '../ios.mjs'
+import { writeProject } from '../ios/xcode.mjs'
+import { readExport, projectInfo } from '../project.mjs'
 
 test('iOS 签名匹配证书私钥、应用标识、有效期和四种分发渠道', () => {
 	const certificate = Buffer.from('test certificate')

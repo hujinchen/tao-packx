@@ -4,9 +4,9 @@ import { mkdtempSync, mkdirSync, readFileSync, writeFileSync, rmSync } from 'nod
 import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 import AdmZip from 'adm-zip'
-import { prepareNative, verifyRegistration } from './native.mjs'
-import { resolveModules } from './modules.mjs'
-import { readExport, projectInfo } from './project.mjs'
+import { prepareNative, verifyRegistration } from '../native.mjs'
+import { resolveModules } from '../modules.mjs'
+import { readExport, projectInfo } from '../project.mjs'
 
 function fixture(t, distribute = {}) {
 	const project = mkdtempSync(join(tmpdir(), 'tao-packx 原生-'))

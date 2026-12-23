@@ -1,6 +1,6 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { verifyApk, validatePackage } from './project.mjs'
+import { verifyApk, validatePackage } from '../project.mjs'
 
 const name = 'dev.taopackx.demo'
 const manifest = {

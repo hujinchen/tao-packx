@@ -4,8 +4,8 @@ import { mkdtempSync, mkdirSync, writeFileSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { _electron } from 'playwright-core'
-import { builder, host, toolchain } from './platform.mjs'
-import { sdkVersion } from './project.mjs'
+import { builder, host, toolchain } from '../platform.mjs'
+import { sdkVersion } from '../project.mjs'
 
 test('Windows 与两种 Mac 架构使用对应的 JDK 和 CLI', (t) => {
 	const root = mkdtempSync(join(tmpdir(), 'tao-packx-'))
