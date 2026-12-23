@@ -34,7 +34,7 @@ function updatePlatform() {
 	steps[1].textContent = ios ? '构建并签名 IPA' : '构建 Release APK'
 	$('environmentHint').textContent = ios
 		? '需安装完整 Xcode 并完成首次启动配置。工具会下载匹配的 iOS Vapor SDK 到工作目录的 .local 下。'
-		: '工具链、缓存和测试密钥保存在此目录的 .local 下。复用旧签名时，选择原打包工具根目录。'
+		: '工具链、缓存和测试密钥保存在工作目录的 .local 下，首次使用可保留默认目录。'
 	$('reveal').hidden = true
 }
 $('platform').onchange = async () => {
