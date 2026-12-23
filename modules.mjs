@@ -59,8 +59,12 @@ const requires = {
 	'uni-openDocument': ['uni-fileSystemManager'],
 	'uni-phoneContact': ['uni-media'],
 	'uni-editor': ['uni-web-view'],
-	richtext: ['uni-arrayBufferToBase64', 'uni-web-view'],
-	'uni-live-pusher': ['uni-fileSystemManager', 'uni-network', 'pldroid-media-streaming-3.1.6.jar'],
+	'richtext': ['uni-arrayBufferToBase64', 'uni-web-view'],
+	'uni-live-pusher': [
+		'uni-fileSystemManager',
+		'uni-network',
+		'pldroid-media-streaming-3.1.6.jar'
+	],
 	'uni-chooseLocation': ['uni-location', 'uni-map-tencent'],
 	'uni-openLocation': ['uni-actionSheet', 'uni-map-tencent'],
 	'uni-network-cronet': ['uni-network'],
@@ -84,7 +88,9 @@ const maven = {
 	'uni-web-view': ['androidx.webkit:webkit:1.6.0'],
 	'uni-camera': [
 		'androidx.appcompat:appcompat:1.7.0',
-		...['core', 'camera2', 'lifecycle', 'view'].map((n) => 'androidx.camera:camera-' + n + ':1.4.1')
+		...['core', 'camera2', 'lifecycle', 'view'].map(
+			(n) => 'androidx.camera:camera-' + n + ':1.4.1'
+		)
 	],
 	'uni-barcode-scanning': [
 		'com.google.mlkit:barcode-scanning:17.2.0',
@@ -143,7 +149,8 @@ export function resolveModules(modules = {}) {
 		for (const dep of requires[lib] ?? []) libs.add(dep)
 		if (['uni-location', 'uni-oauth', 'uni-share', 'uni-payment'].includes(lib)) {
 			const service = lib.slice(4)
-			const options = modules[lib] ?? (service === 'location' ? modules['uni-getLocation'] : null)
+			const options =
+				modules[lib] ?? (service === 'location' ? modules['uni-getLocation'] : null)
 			const names = Object.keys(options ?? {})
 			if (!names.length && service === 'location') names.push('system')
 			if (!names.length) throw new Error(lib + ' 缺少服务提供商配置')

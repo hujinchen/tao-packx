@@ -37,7 +37,9 @@ test('Windows 与两种 Mac 架构使用对应的 JDK 和 CLI', (t) => {
 			tools.java,
 			join(
 				root,
-				mac ? 'jdk21-' + arch + '/jdk-21.0.13.1+2/Contents/Home/bin/java' : 'jdk21/bin/java.exe'
+				mac
+					? 'jdk21-' + arch + '/jdk-21.0.13.1+2/Contents/Home/bin/java'
+					: 'jdk21/bin/java.exe'
 			)
 		)
 		assert.equal(tools.zipalign.endsWith('.exe'), !mac)

@@ -32,12 +32,15 @@ test('iOS 签名匹配证书私钥、应用标识、有效期和四种分发渠�
 	assert.equal(check({ ...profile, ProvisionsAllDevices: true }).method, 'enterprise')
 	assert.equal(check({ ...profile, ProvisionedDevices: ['device'] }).method, 'release-testing')
 	assert.equal(
-		check({ ...profile, Entitlements: { ...profile.Entitlements, 'get-task-allow': true } }).method,
+		check({ ...profile, Entitlements: { ...profile.Entitlements, 'get-task-allow': true } })
+			.method,
 		'debugging'
 	)
 	assert.equal(
-		check({ ...profile, Entitlements: { 'application-identifier': 'LEGACYPREF.com.example.*' } })
-			.identity,
+		check({
+			...profile,
+			Entitlements: { 'application-identifier': 'LEGACYPREF.com.example.*' }
+		}).identity,
 		identity
 	)
 	assert.throws(() => check({ ...profile, ExpirationDate: new Date(now - 1) }), /过期/)
@@ -81,7 +84,7 @@ test('iOS 只读取本次资源，保留 Android 默认入口，生成可区分�
 	mkdirSync(join(root, 'www/bytes'), { recursive: true })
 	writeFileSync(join(root, 'www/app-service.js'), '')
 	const file = join(root, 'www/manifest.json')
-	const manifest = { id: '__UNI__123', 'uni-app-x': { vapor: true, compilerVersion: '5.38' } }
+	const manifest = { 'id': '__UNI__123', 'uni-app-x': { vapor: true, compilerVersion: '5.38' } }
 	writeFileSync(file, JSON.stringify(manifest))
 	assert.deepEqual(readExport(dir, 0, 'ios'), { resources: root, manifest })
 	assert.throws(() => readExport(dir, 0), /Android/)

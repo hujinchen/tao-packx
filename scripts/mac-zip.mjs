@@ -75,7 +75,11 @@ for (const arch of ['x64', 'arm64']) {
 			info.CFBundleName = info.CFBundleDisplayName = info.CFBundleExecutable = title
 			info.CFBundleIdentifier =
 				'dev.taopackx.desktop' +
-				title.slice('Tao PackX'.length).replaceAll(' ', '.').replace(/[()]/g, '').toLowerCase()
+				title
+					.slice('Tao PackX'.length)
+					.replaceAll(' ', '.')
+					.replace(/[()]/g, '')
+					.toLowerCase()
 			info.CFBundleVersion = info.CFBundleShortVersionString = version
 			if (title === 'Tao PackX') {
 				info.ElectronAsarIntegrity = { 'Resources/app.asar': { algorithm: 'SHA256', hash } }

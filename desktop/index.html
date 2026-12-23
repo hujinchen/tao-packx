@@ -33,25 +33,35 @@
 				<circle cx="12" cy="12" r="9" />
 				<path d="M12 7v5l3 2" />
 			</symbol>
-			<symbol id="play" viewBox="0 0 24 24"><path fill="currentColor" d="M6 4v16l14-8z" /></symbol>
+			<symbol id="play" viewBox="0 0 24 24">
+				<path fill="currentColor" d="M6 4v16l14-8z" />
+			</symbol>
 		</svg>
 		<header>
-			<img src="logo.svg" alt="" /><b>Tao PackX</b><span class="tagline">uni-app x 本地打包</span>
+			<img src="logo.svg" alt="" />
+			<b>Tao PackX</b>
+			<span class="tagline">uni-app x 本地打包</span>
 			<button id="preferences">
-				<span id="health">正在检测环境</span><svg><use href="#settings" /></svg>环境设置
+				<span id="health">正在检测环境</span>
+				<svg><use href="#settings" /></svg>
+				环境设置
 			</button>
 		</header>
 		<main>
 			<section id="config">
 				<h1>
-					打包配置<select id="platform" aria-label="打包平台">
+					打包配置
+					<select id="platform" aria-label="打包平台">
 						<option value="android">Android</option>
 						<option value="ios">iOS</option>
 					</select>
 				</h1>
 				<form id="form">
 					<fieldset id="fields">
-						<label for="project">项目目录<small id="metadata"></small></label>
+						<label for="project">
+							项目目录
+							<small id="metadata"></small>
+						</label>
 						<div class="picker">
 							<input id="project" placeholder="选择 uni-app x 项目目录" required />
 						</div>
@@ -75,14 +85,22 @@
 							/>
 							<label for="profile">描述文件</label>
 							<div class="picker">
-								<input id="profile" placeholder="选择 .mobileprovision 文件" required />
+								<input
+									id="profile"
+									placeholder="选择 .mobileprovision 文件"
+									required
+								/>
 							</div>
 							<p class="hint">
 								使用钥匙串中与描述文件匹配的苹果签名证书，需包含私钥。开发或 Ad Hoc
-								包只能安装到描述文件登记的设备；App Store 包需通过 App Store Connect 分发。
+								包只能安装到描述文件登记的设备；App Store 包需通过 App Store Connect
+								分发。
 							</p>
 						</fieldset>
-						<label for="icon">应用图标<small>可选</small></label>
+						<label for="icon">
+							应用图标
+							<small>可选</small>
+						</label>
 						<div class="picker">
 							<input id="icon" placeholder="选择 PNG 或 JPEG，留空使用默认图标" />
 						</div>
@@ -91,32 +109,56 @@
 						<fieldset id="androidSigning">
 							<label>签名方式</label>
 							<div class="segment">
-								<label><input type="radio" name="sign" id="test" checked />测试签名</label>
-								<label><input type="radio" name="sign" id="sign" />自有签名</label>
+								<label>
+									<input type="radio" name="sign" id="test" checked />
+									测试签名
+								</label>
+								<label>
+									<input type="radio" name="sign" id="sign" />
+									自有签名
+								</label>
 							</div>
 							<fieldset id="keys" hidden disabled>
-								<label for="store">签名文件<small>密码仅用于本次打包</small></label>
-								<div class="picker"><input id="store" placeholder="选择签名文件" required /></div>
-								<label for="alias">密钥别名</label><input id="alias" required />
+								<label for="store">
+									签名文件
+									<small>密码仅用于本次打包</small>
+								</label>
+								<div class="picker">
+									<input id="store" placeholder="选择签名文件" required />
+								</div>
+								<label for="alias">密钥别名</label>
+								<input id="alias" required />
 								<div class="pair">
 									<div>
-										<label for="storePassword">证书库密码</label
-										><input id="storePassword" type="password" autocomplete="off" required />
+										<label for="storePassword">证书库密码</label>
+										<input
+											id="storePassword"
+											type="password"
+											autocomplete="off"
+											required
+										/>
 									</div>
 									<div>
-										<label for="keyPassword">密钥密码</label
-										><input id="keyPassword" type="password" autocomplete="off" required />
+										<label for="keyPassword">密钥密码</label>
+										<input
+											id="keyPassword"
+											type="password"
+											autocomplete="off"
+											required
+										/>
 									</div>
 								</div>
 							</fieldset>
-							<label class="online"
-								><input id="online" type="checkbox" />允许 Gradle 联网下载依赖</label
-							>
+							<label class="online">
+								<input id="online" type="checkbox" />
+								允许 Gradle 联网下载依赖
+							</label>
 						</fieldset>
 					</fieldset>
 					<div id="actions">
 						<button id="start" class="primary" disabled>
-							<svg><use href="#play" /></svg><span>开始打包</span>
+							<svg><use href="#play" /></svg>
+							<span>开始打包</span>
 						</button>
 					</div>
 				</form>
@@ -124,9 +166,11 @@
 			<div class="right">
 				<section id="progress">
 					<h2>
-						构建进度<time
-							><svg><use href="#clock" /></svg><span id="timer">00:00</span></time
-						>
+						构建进度
+						<time>
+							<svg><use href="#clock" /></svg>
+							<span id="timer">00:00</span>
+						</time>
 					</h2>
 					<div class="pipeline">
 						<img src="box.svg" alt="" />
@@ -137,15 +181,18 @@
 						</ol>
 					</div>
 					<div id="status" role="status">
-						<span id="message">等待开始</span
-						><button id="reveal" hidden>
-							<svg><use href="#folder" /></svg><span id="revealLabel">查看 APK</span>
+						<span id="message">等待开始</span>
+						<button id="reveal" hidden>
+							<svg><use href="#folder" /></svg>
+							<span id="revealLabel">查看 APK</span>
 						</button>
 					</div>
 				</section>
 				<section class="console">
 					<h2>
-						<svg><use href="#terminal" /></svg>运行日志<span id="feedback"></span>
+						<svg><use href="#terminal" /></svg>
+						运行日志
+						<span id="feedback"></span>
 						<button type="button" id="copyLog" aria-label="复制日志" title="复制日志">
 							<svg><use href="#copy" /></svg>
 						</button>
@@ -158,7 +205,10 @@
 			</div>
 		</main>
 		<dialog id="environment">
-			<h2>环境设置<small id="version"></small></h2>
+			<h2>
+				环境设置
+				<small id="version"></small>
+			</h2>
 			<form id="options">
 				<label for="ide">HBuilder V</label>
 				<div class="picker"><input id="ide" required /></div>
@@ -166,11 +216,13 @@
 				<label for="home">工作目录</label>
 				<div class="picker"><input id="home" required /></div>
 				<p id="environmentHint">
-					工具链、缓存和测试密钥保存在此目录的 .local 下。复用旧签名时，选择原打包工具根目录。
+					工具链、缓存和测试密钥保存在此目录的 .local
+					下。复用旧签名时，选择原打包工具根目录。
 				</p>
 				<div class="buttons">
-					<button id="install" type="button">安装工具链</button
-					><button id="cancel" type="button">取消</button><button class="primary">保存</button>
+					<button id="install" type="button">安装工具链</button>
+					<button id="cancel" type="button">取消</button>
+					<button class="primary">保存</button>
 				</div>
 			</form>
 		</dialog>

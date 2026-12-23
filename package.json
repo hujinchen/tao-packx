@@ -18,7 +18,9 @@
 		"test:desktop": "node --test desktop.test.mjs",
 		"android": "node packx.mjs",
 		"ios": "node packx.mjs --platform ios",
-		"test": "node --test test.mjs native.test.mjs ios.test.mjs"
+		"test": "node --test test.mjs native.test.mjs ios.test.mjs",
+		"format": "prettier --write .",
+		"format:check": "prettier --check ."
 	},
 	"devDependencies": {
 		"@electron/asar": "3.4.1",
@@ -26,7 +28,8 @@
 		"@resvg/resvg-js": "2.6.2",
 		"electron": "45.8.2",
 		"electron-builder": "26.18.0",
-		"playwright-core": "1.66.1"
+		"playwright-core": "1.66.1",
+		"prettier": "3.6.2"
 	},
 	"dependencies": {
 		"@xmldom/xmldom": "0.9.12",

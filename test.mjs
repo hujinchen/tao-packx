@@ -4,8 +4,8 @@ import { verifyApk, validatePackage } from './project.mjs'
 
 const name = 'dev.taopackx.demo'
 const manifest = {
-	id: '__UNI__demo',
-	version: { code: '100' },
+	'id': '__UNI__demo',
+	'version': { code: '100' },
 	'app-android': { distribute: { abiFilters: ['arm64-v8a', 'armeabi-v7a'] } }
 }
 const info =

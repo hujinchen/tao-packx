@@ -174,7 +174,13 @@ export function writeProject(dir, targets, deploymentTarget) {
 	writeFileSync(
 		join(path, 'project.pbxproj'),
 		'// !$*UTF8*$!\n' +
-			encode({ archiveVersion: 1, classes: {}, objectVersion: 56, objects, rootObject: project })
+			encode({
+				archiveVersion: 1,
+				classes: {},
+				objectVersion: 56,
+				objects,
+				rootObject: project
+			})
 	)
 	const app = refs.get('PackX')
 	if (!app) throw new Error('iOS 工程缺少主应用 target')

@@ -22,7 +22,7 @@ function fixture(t, distribute = {}) {
 		)
 	}
 	const manifest = {
-		id: '__UNI__123',
+		'id': '__UNI__123',
 		'uni-app-x': { vapor: true, compilerVersion: '5.38' },
 		'app-android': { distribute }
 	}

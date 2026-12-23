@@ -37,7 +37,8 @@ if (!app.requestSingleInstanceLock()) {
 		win.webContents.on('before-input-event', (event, input) => {
 			if (
 				busy &&
-				(input.key === 'F5' || ((input.control || input.meta) && input.key.toLowerCase() === 'r'))
+				(input.key === 'F5' ||
+					((input.control || input.meta) && input.key.toLowerCase() === 'r'))
 			)
 				event.preventDefault()
 		})
@@ -61,7 +62,9 @@ ipcMain.handle('defaults', async () => {
 		home:
 			process.env.TAO_PACKX_HOME ||
 			(app.isPackaged ? join(app.getPath('userData'), 'workspace') : engine),
-		output: app.isPackaged ? join(app.getPath('downloads'), 'Tao PackX') : join(engine, 'output'),
+		output: app.isPackaged
+			? join(app.getPath('downloads'), 'Tao PackX')
+			: join(engine, 'output'),
 		sdkVersion
 	}
 })
@@ -72,7 +75,9 @@ ipcMain.handle('pick', async (_, kind, current) => {
 		store: ['keystore', 'jks', 'p12', 'pfx'],
 		profile: ['mobileprovision']
 	}[kind]
-	const pickerName = { icon: '应用图标', profile: 'iOS 描述文件', store: 'Android 签名文件' }[kind]
+	const pickerName = { icon: '应用图标', profile: 'iOS 描述文件', store: 'Android 签名文件' }[
+		kind
+	]
 	const file = extensions || (kind === 'ide' && mac)
 	const { filePaths } = await dialog.showOpenDialog(win, {
 		defaultPath: current && existsSync(current) ? current : undefined,

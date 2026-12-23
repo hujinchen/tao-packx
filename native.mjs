@@ -59,7 +59,8 @@ function xml(source, path) {
 function declaresPhone(doc) {
 	return [...doc.getElementsByTagName('uses-permission')].some(
 		(e) =>
-			e.getAttributeNS(android, 'name') === phone && e.getAttributeNS(tools, 'node') !== 'remove'
+			e.getAttributeNS(android, 'name') === phone &&
+			e.getAttributeNS(tools, 'node') !== 'remove'
 	)
 }
 
@@ -111,7 +112,8 @@ export function prepareNative(project, resources, manifest, dir) {
 					if (path.endsWith('.jar')) continue
 					const aar = new AdmZip(bytes)
 					const manifest = aar.readAsText('AndroidManifest.xml')
-					if (manifest.includes(phone) && declaresPhone(xml(manifest, path))) phoneState = true
+					if (manifest.includes(phone) && declaresPhone(xml(manifest, path)))
+						phoneState = true
 					for (const { entryName } of aar.getEntries()) {
 						const match = entryName.match(/^jni\/([^/]+)\/([^/]+\.so)$/)
 						if (match) addSO(match[2], match[1])
@@ -156,9 +158,12 @@ export function prepareNative(project, resources, manifest, dir) {
 			const name = tag.getAttributeNS(android, 'name')
 			if (
 				!name ||
-				!['uses-permission', 'uses-permission-sdk-23', 'uses-feature', 'permission'].includes(
-					tag.tagName
-				)
+				![
+					'uses-permission',
+					'uses-permission-sdk-23',
+					'uses-feature',
+					'permission'
+				].includes(tag.tagName)
 			)
 				throw new Error('无效的 Android 权限声明 ' + item)
 			const key = tag.tagName + ':' + name
@@ -184,7 +189,10 @@ export function prepareNative(project, resources, manifest, dir) {
 	const push = config.modules?.['uni-push']
 	if (push) {
 		const id =
-			push.appid || placeholders.PUSH_APPID || placeholders.GETUI_APPID || placeholders.GETUI_APP_ID
+			push.appid ||
+			placeholders.PUSH_APPID ||
+			placeholders.GETUI_APPID ||
+			placeholders.GETUI_APP_ID
 		if (!id)
 			throw new Error(
 				'uni-push 缺少个推 AppID，请在 nativeResources/android/manifestPlaceholders.json 设置 PUSH_APPID'
@@ -195,7 +203,8 @@ export function prepareNative(project, resources, manifest, dir) {
 			GETUI_APPID: id,
 			GETUI_APP_ID: id,
 			PUSH_APPID: id,
-			dcloud_unipush_auto_notification: placeholders.dcloud_unipush_auto_notification ?? 'false'
+			dcloud_unipush_auto_notification:
+				placeholders.dcloud_unipush_auto_notification ?? 'false'
 		})
 		repositories.add('https://mvn.getui.com/nexus/content/repositories/releases')
 		plan.maven.push('com.getui:gtc-dcloud:3.2.16.7')
@@ -243,13 +252,20 @@ export function prepareNative(project, resources, manifest, dir) {
 		if (data.hooksClass) plan.hooks.push(...[data.hooksClass].flat())
 		for (const component of data.components ?? []) {
 			const previous = components.find((c) => c.name === component.name)
-			if (!component.name || !component.class || (previous && previous.class !== component.class))
+			if (
+				!component.name ||
+				!component.class ||
+				(previous && previous.class !== component.class)
+			)
 				throw new Error(id + ' config.json 组件注册不完整或重名 ' + component.name)
 			if (!previous) components.push(component)
 		}
 		const pluginDir = join(dir, 'uts-' + id)
 		mkdirSync(pluginDir, { recursive: true })
-		copyFileSync(join(import.meta.dirname, 'android/uts.gradle'), join(pluginDir, 'build.gradle'))
+		copyFileSync(
+			join(import.meta.dirname, 'android/uts.gradle'),
+			join(pluginDir, 'build.gradle')
+		)
 		const pkg = manifestFile(
 			join(folder, 'AndroidManifest.xml'),
 			join(pluginDir, 'AndroidManifest.xml')
@@ -265,7 +281,8 @@ export function prepareNative(project, resources, manifest, dir) {
 			sourcePackage ||
 			'uts.sdk.modules.' + id.replace(/-(\w)/g, (_, c) => c.toUpperCase())
 		const declared =
-			readConfig(join(project, 'uni_modules', id, 'package.json')).uni_modules?.dependencies ?? []
+			readConfig(join(project, 'uni_modules', id, 'package.json')).uni_modules
+				?.dependencies ?? []
 		const imports = src.flatMap((file) =>
 			Array.from(file.text.matchAll(/^\s*import\s+([\w.]+)/gm), (m) => m[1])
 		)
@@ -328,9 +345,9 @@ export function verifyRegistration(dir, plugins) {
 		'utf8'
 	)
 	for (const { id, method } of methods) {
-		const registrars = files(join(dir, 'uts-' + id, 'build/generated/ksp/release/kotlin')).filter(
-			(path) => path.endsWith('AutoRegister.kt')
-		)
+		const registrars = files(
+			join(dir, 'uts-' + id, 'build/generated/ksp/release/kotlin')
+		).filter((path) => path.endsWith('AutoRegister.kt'))
 		if (
 			!registrars.some(
 				(path) =>

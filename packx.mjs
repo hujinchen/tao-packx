@@ -133,9 +133,13 @@ async function main() {
 	process.send?.({ step: 3 })
 	console.log('[3/3] 校验签名、对齐、启动入口、插件注册和资源')
 	verifyRegistration(nativeDir, native.plugins)
-	const report = run(java, ['-jar', join(tools, 'lib/apksigner.jar'), 'verify', '--verbose', apk], {
-		stdio: ['ignore', 'pipe', 'inherit']
-	})
+	const report = run(
+		java,
+		['-jar', join(tools, 'lib/apksigner.jar'), 'verify', '--verbose', apk],
+		{
+			stdio: ['ignore', 'pipe', 'inherit']
+		}
+	)
 	const log = join(local, 'build', packageName, signing, 'signature.log')
 	writeFileSync(log, report)
 	const warnings = report.match(/^WARNING: META-INF\/.*not protected by signature.*$/gm) ?? []

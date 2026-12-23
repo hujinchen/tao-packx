@@ -8,7 +8,8 @@ export function projectInfo(dir) {
 	const data = parse(readFileSync(join(dir, 'manifest.json'), 'utf8'))
 	const android = data?.['app-android']?.distribute
 	const ios = data?.['app-ios']?.distribute
-	const tao = data?.appid === '__UNI__A944F1E' && existsSync(join(dir, 'static/image/tao-logo.png'))
+	const tao =
+		data?.appid === '__UNI__A944F1E' && existsSync(join(dir, 'static/image/tao-logo.png'))
 	const id = data?.appid?.replace(/[^a-zA-Z0-9_]/g, '_').toLowerCase()
 	return {
 		name: data?.name,

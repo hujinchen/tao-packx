@@ -29,8 +29,8 @@ export function iosEnvironment(workspace) {
 	const sdk = join(workspace, '.local/ios-sdk', sdkFolder, 'SDK')
 	return {
 		sdk,
-		ready: ['ExtApiSrc/UTSOC.mm', 'libs/DCloudUniappRuntime.xcframework/Info.plist'].every((p) =>
-			existsSync(join(sdk, p))
+		ready: ['ExtApiSrc/UTSOC.mm', 'libs/DCloudUniappRuntime.xcframework/Info.plist'].every(
+			(p) => existsSync(join(sdk, p))
 		)
 	}
 }
@@ -80,7 +80,10 @@ export function signingInfo(profile, bundle, identities, now = Date.now()) {
 	const app = entitlements?.['application-identifier']
 	const prefix = profile.ApplicationIdentifierPrefix?.[0]
 	const expected = prefix + '.' + bundle
-	if (!app || !(app === expected || (app.endsWith('.*') && expected.startsWith(app.slice(0, -1)))))
+	if (
+		!app ||
+		!(app === expected || (app.endsWith('.*') && expected.startsWith(app.slice(0, -1))))
+	)
 		throw new Error('描述文件与 Bundle ID 不匹配')
 	if (!(new Date(profile.ExpirationDate).getTime() > now))
 		throw new Error('iOS 描述文件已过期，请重新下载')
@@ -121,7 +124,9 @@ export function mergePlist(target, source) {
 	for (const [key, value] of Object.entries(source)) {
 		if (Array.isArray(value))
 			target[key] = [
-				...new Map([...(target[key] ?? []), ...value].map((v) => [JSON.stringify(v), v])).values()
+				...new Map(
+					[...(target[key] ?? []), ...value].map((v) => [JSON.stringify(v), v])
+				).values()
 			]
 		else if (
 			value &&
@@ -163,14 +168,14 @@ const dependencies = {
 export function prepareIos(project, resources, manifest, sdk, dir) {
 	mkdirSync(dir, { recursive: true })
 	const info = {
-		CFBundleDisplayName: manifest.name,
-		CFBundleShortVersionString: manifest.version.name,
-		CFBundleVersion: String(manifest.version.code),
-		UILaunchScreen: {},
-		NSAppTransportSecurity: { NSAllowsArbitraryLoads: true },
-		UIFileSharingEnabled: true,
-		UISupportedInterfaceOrientations: ['UIInterfaceOrientationPortrait'],
-		UIApplicationSceneManifest: {
+		'CFBundleDisplayName': manifest.name,
+		'CFBundleShortVersionString': manifest.version.name,
+		'CFBundleVersion': String(manifest.version.code),
+		'UILaunchScreen': {},
+		'NSAppTransportSecurity': { NSAllowsArbitraryLoads: true },
+		'UIFileSharingEnabled': true,
+		'UISupportedInterfaceOrientations': ['UIInterfaceOrientationPortrait'],
+		'UIApplicationSceneManifest': {
 			UIApplicationSupportsMultipleScenes: false,
 			UISceneConfigurations: {
 				UIWindowSceneSessionRoleApplication: [
@@ -246,7 +251,9 @@ export function prepareIos(project, resources, manifest, sdk, dir) {
 		]
 	}
 	const libraryPaths = files(join(sdk, 'libs'))
-		.filter((p) => p.endsWith('/Info.plist') && /\.(xcframework|framework)\/Info.plist$/.test(p))
+		.filter(
+			(p) => p.endsWith('/Info.plist') && /\.(xcframework|framework)\/Info.plist$/.test(p)
+		)
 		.map(dirname)
 	const libraries = new Set([
 		'DCloudUTSFoundation',
@@ -278,7 +285,9 @@ export function prepareIos(project, resources, manifest, sdk, dir) {
 				.map((s) => s[0].toUpperCase() + s.slice(1))
 				.join('')
 		if (!/^[a-zA-Z]\w+$/.test(name)) throw new Error('无效的 iOS 插件名 ' + entry.name)
-		const pluginSources = files(join(folder, 'src')).filter((p) => /\.(swift|m|mm|c|cpp)$/.test(p))
+		const pluginSources = files(join(folder, 'src')).filter((p) =>
+			/\.(swift|m|mm|c|cpp)$/.test(p)
+		)
 		if (!pluginSources.length) throw new Error(entry.name + ' 没有导出 iOS 原生源码')
 		plugins.push({ name, id: entry.name, folder, data, sources: pluginSources })
 		overlays.push(folder)
@@ -289,11 +298,16 @@ export function prepareIos(project, resources, manifest, sdk, dir) {
 			nativeLibraries.add(
 				framework.endsWith('.tbd')
 					? 'usr/lib/' + framework
-					: 'System/Library/Frameworks/' + framework.replace(/\.framework$/, '') + '.framework'
+					: 'System/Library/Frameworks/' +
+							framework.replace(/\.framework$/, '') +
+							'.framework'
 			)
 		}
 		for (const path of [...files(join(folder, 'Frameworks')), ...files(join(folder, 'Libs'))]) {
-			if (path.endsWith('/Info.plist') && /\.(xcframework|framework)\/Info.plist$/.test(path)) {
+			if (
+				path.endsWith('/Info.plist') &&
+				/\.(xcframework|framework)\/Info.plist$/.test(path)
+			) {
 				libraryPaths.push(dirname(path))
 				libraries.add(basename(dirname(path)).replace(/\.(xcframework|framework)$/, ''))
 			}
@@ -315,7 +329,9 @@ export function prepareIos(project, resources, manifest, sdk, dir) {
 	for (const path of [...sources, ...plugins.flatMap((p) => p.sources)]) {
 		for (const match of readFileSync(path, 'utf8').matchAll(/\bimport\s+([\w]+)/g)) {
 			if (
-				libraryPaths.some((p) => basename(p).replace(/\.(xcframework|framework)$/, '') === match[1])
+				libraryPaths.some(
+					(p) => basename(p).replace(/\.(xcframework|framework)$/, '') === match[1]
+				)
 			)
 				libraries.add(match[1])
 		}
@@ -439,7 +455,9 @@ export function prepareIos(project, resources, manifest, sdk, dir) {
 						'DCloudUTSExtAPI',
 						...plugins
 							.filter(
-								(p) => p !== plugin && new RegExp('\\bimport\\s+' + p.name + '\\b').test(text)
+								(p) =>
+									p !== plugin &&
+									new RegExp('\\bimport\\s+' + p.name + '\\b').test(text)
 							)
 							.map((p) => p.name)
 					]
@@ -520,7 +538,9 @@ export async function buildIos({ project, bundle, profile, icon, workspace }) {
 		writeFileSync(
 			join(icons, 'Contents.json'),
 			JSON.stringify({
-				images: [{ filename: 'icon.png', idiom: 'universal', platform: 'ios', size: '1024x1024' }],
+				images: [
+					{ filename: 'icon.png', idiom: 'universal', platform: 'ios', size: '1024x1024' }
+				],
 				info: { author: 'xcode', version: 1 }
 			})
 		)

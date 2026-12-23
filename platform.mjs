@@ -82,5 +82,14 @@ export function toolchain(local, { exe, jdk } = host()) {
 		join(local, 'android-sdk/platform-tools/adb' + exe),
 		join(local, 'Android-uni-app-x-vapor-SDK@101542-5.38/SDK/libs/app-runtime-release.aar')
 	]
-	return { javaHome, java, gradle, tools, aapt, aapt2, zipalign, ready: required.every(existsSync) }
+	return {
+		javaHome,
+		java,
+		gradle,
+		tools,
+		aapt,
+		aapt2,
+		zipalign,
+		ready: required.every(existsSync)
+	}
 }
