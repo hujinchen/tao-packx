@@ -2,7 +2,7 @@ import test from 'node:test'
 import assert from 'node:assert/strict'
 import { mkdtempSync, mkdirSync, writeFileSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
-import { join } from 'node:path'
+import { dirname, join } from 'node:path'
 import { _electron } from 'playwright-core'
 import { builder, host, toolchain } from '../platform.mjs'
 import { sdkVersion } from '../project.mjs'
@@ -44,6 +44,36 @@ test('Windows 与两种 Mac 架构使用对应的 JDK 和 CLI', (t) => {
 		)
 		assert.equal(tools.zipalign.endsWith('.exe'), !mac)
 		assert.equal(tools.ready, false)
+	}
+})
+
+test('Java 启动文件存在但缺少 jvm.cfg 或 Gradle CLI 时，工具链未就绪', (t) => {
+	const root = mkdtempSync(join(tmpdir(), 'tao-packx-'))
+	t.after(() => rmSync(root, { recursive: true, force: true }))
+	const platform = host('win32', 'x64')
+	const tools = toolchain(root, platform)
+	for (const file of [
+		...tools.jdkFiles,
+		...tools.gradleFiles,
+		tools.aapt,
+		tools.aapt2,
+		tools.zipalign,
+		join(tools.tools, 'lib/apksigner.jar'),
+		join(root, 'android-sdk/platforms/android-36/android.jar'),
+		join(root, 'android-sdk/platform-tools/adb.exe'),
+		join(root, 'Android-uni-app-x-vapor-SDK@101542-5.38/SDK/libs/app-runtime-release.aar')
+	]) {
+		mkdirSync(dirname(file), { recursive: true })
+		writeFileSync(file, '')
+	}
+	assert.equal(toolchain(root, platform).ready, true)
+	for (const file of [
+		join(tools.javaHome, 'lib/jvm.cfg'),
+		join(tools.gradle, 'gradle-gradle-cli-9.2.1.jar')
+	]) {
+		rmSync(file)
+		assert.equal(toolchain(root, platform).ready, false)
+		writeFileSync(file, '')
 	}
 })
 

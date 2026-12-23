@@ -1,6 +1,8 @@
 # Tao PackX
 
-Tao PackX 可以把 **uni-app x 5.38 Vapor 字节码项目** 打包成 Android Release APK 或 iOS IPA。HBuilder V 负责导出资源，Gradle 或 Xcode 在本机编译和签名。整个过程不调用云打包。
+Tao PackX 是一款开源的 **uni-app x Vapor 离线打包工具**，支持在本机编译和签名 Android 与 iOS 应用，无需云打包。
+
+目前支持 uni-app x 5.38 Vapor 字节码项目。HBuilder V 负责导出资源，Gradle 或 Xcode 负责生成 Android Release APK 或 iOS IPA。首次下载工具链、SDK 或新增依赖时需要联网。
 
 项目还在开发中，以下步骤从源码开始。第一次使用建议先用桌面版。
 
@@ -107,6 +109,7 @@ node packx.mjs /path/to/project --platform ios \
 
 ## 开发和排查
 
+- Android 打包提示找不到 `lib/jvm.cfg` 时，在「环境设置」点击「安装工具链」或「检查工具链」，也可运行 `node setup.mjs`。工具会校验缓存的安装包，重新解压缺少关键文件的 JDK 或 Gradle，无需删除整个 `.local/`。
 - 工作目录的 `.local/` 保存工具链、缓存、测试密钥和构建记录。Android 签名报告在 `.local/build/<包名>/<test 或 signed>/signature.log`，iOS 工程和归档在 `.local/build/ios/<Bundle ID>/`。这些文件可能含密钥和第三方配置，请勿公开。
 - 执行 `npm ci` 后可运行 `npm test` 和 `npm run format:check`。桌面测试需要图形界面。打包成功后仍需在目标设备上验证启动、权限和第三方服务。
 - 构建 Tao PackX 桌面应用时，Windows 运行 `npm run dist:win` 生成安装程序，接着运行 `npm run dist:mac:zip` 可用本次资源生成 Mac ZIP。Mac 上运行 `npm run dist:mac` 生成 DMG。桌面应用构建结果在 `dist/`。

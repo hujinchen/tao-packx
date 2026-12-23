@@ -13,7 +13,10 @@ if (values.platform === 'ios') {
 	await setupIos(process.env.TAO_PACKX_HOME || import.meta.dirname)
 } else {
 	const local = join(process.env.TAO_PACKX_HOME || import.meta.dirname, '.local')
-	const { mac, exe, jdk } = host()
+	const { mac, exe } = host()
+	const { jdkFiles, gradleFiles } = toolchain(local)
+	const jdkFolder = mac ? 'jdk21-' + process.arch : 'jdk21'
+	const jdkEntries = jdkFiles.map((file) => relative(join(local, jdkFolder), file))
 	const cpu = process.arch === 'arm64' ? 'aarch64' : 'x64'
 	const archive = 'microsoft-jdk-21.0.13.1-1-macos-' + cpu + '.tar.gz'
 	const buildTools = mac ? 'build-tools_r36_macosx.zip' : 'build-tools_r36_windows.zip'
@@ -27,15 +30,15 @@ if (values.platform === 'ios') {
 					cpu === 'x64'
 						? 'C7294AFBF4747CAA23845CF375A1D86A83A586F751C801C362CFFF3780D755A6'
 						: 'DFDDE2116C13F8F6674D595753E70095F42085BF243195923E2E09D4C6CB06B8',
-					'jdk21-' + process.arch,
-					relative('jdk21-' + process.arch, join(jdk, 'bin/java'))
+					jdkFolder,
+					jdkEntries
 				]
 			: [
 					'jdk21.zip',
 					'https://aka.ms/download-jdk/microsoft-jdk-21.0.13.1-1-windows-x64.zip',
 					'206E1FFF36E6651CF3317901F185B66E755B4A4CBAC916260B3595444DEB5452',
-					'jdk21',
-					'bin/java.exe',
+					jdkFolder,
+					jdkEntries,
 					1
 				],
 		[
@@ -43,7 +46,7 @@ if (values.platform === 'ios') {
 			'https://services.gradle.org/distributions/gradle-9.2.1-bin.zip',
 			'72F44C9F8EBCB1AF43838F45EE5C4AA9C5444898B3468AB3F4AF7B6076C5BC3F',
 			'.',
-			'gradle-9.2.1/lib/gradle-gradle-cli-main-9.2.1.jar'
+			gradleFiles.map((file) => relative(local, file))
 		],
 		[
 			'platform-36_r02.zip',

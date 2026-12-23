@@ -63,7 +63,7 @@ export function builder(ide, { mac } = host()) {
 	return { program, args: mac ? [] : [join(app, 'out/cli.js'), 'cli'] }
 }
 
-export function toolchain(local, { exe, jdk } = host()) {
+export function toolchain(local, { mac, exe, jdk } = host()) {
 	const javaHome = join(local, jdk)
 	const gradle = join(local, 'gradle-9.2.1/lib')
 	const tools = join(local, 'android-sdk/build-tools/36.0.0')
@@ -71,18 +71,32 @@ export function toolchain(local, { exe, jdk } = host()) {
 	const aapt = join(tools, 'aapt' + exe)
 	const aapt2 = join(tools, 'aapt2' + exe)
 	const zipalign = join(tools, 'zipalign' + exe)
-	const required = [
+	const jdkFiles = [
 		java,
+		join(javaHome, 'bin/javac' + exe),
+		join(javaHome, 'lib/jvm.cfg'),
+		join(javaHome, 'lib/modules'),
+		join(javaHome, mac ? 'lib/server/libjvm.dylib' : 'bin/server/jvm.dll')
+	]
+	const gradleFiles = [
+		join(gradle, 'gradle-gradle-cli-main-9.2.1.jar'),
+		join(gradle, 'gradle-gradle-cli-9.2.1.jar'),
+		join(gradle, 'agents/gradle-instrumentation-agent-9.2.1.jar')
+	]
+	const required = [
+		...jdkFiles,
+		...gradleFiles,
 		aapt,
 		aapt2,
 		zipalign,
 		join(tools, 'lib/apksigner.jar'),
-		join(gradle, 'gradle-gradle-cli-main-9.2.1.jar'),
 		join(local, 'android-sdk/platforms/android-36/android.jar'),
 		join(local, 'android-sdk/platform-tools/adb' + exe),
 		join(local, 'Android-uni-app-x-vapor-SDK@101542-5.38/SDK/libs/app-runtime-release.aar')
 	]
 	return {
+		jdkFiles,
+		gradleFiles,
 		javaHome,
 		java,
 		gradle,
