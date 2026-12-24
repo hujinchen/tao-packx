@@ -57,6 +57,7 @@ export function prepareUniAndroid({
 	const plus = source['app-plus'] ?? {}
 	const config = plus.distribute?.android ?? {}
 	const nativeDir = join(project, 'nativeResources/android')
+	const placeholdersPath = join(nativeDir, 'manifestPlaceholders.json')
 	rmSync(dir, { recursive: true, force: true })
 	const data = join(dir, 'assets/data')
 	cpSync(join(sdk, 'SDK/assets/data'), data, { recursive: true })
@@ -91,7 +92,7 @@ export function prepareUniAndroid({
 		maven: [],
 		hooks: [],
 		components: [],
-		placeholders: readConfig(join(nativeDir, 'manifestPlaceholders.json')),
+		placeholders: readConfig(placeholdersPath),
 		resourceDirs: [nativeDir],
 		jniDirs: [],
 		soFiles: []
@@ -99,6 +100,7 @@ export function prepareUniAndroid({
 	const libs = androidModules({
 		sdk,
 		dir,
+		placeholdersPath,
 		packageName,
 		plus,
 		properties,

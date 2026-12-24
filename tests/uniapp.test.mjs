@@ -1,8 +1,10 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
+import AdmZip from 'adm-zip'
+import { prepareUniAndroid } from '../android-uniapp/native.mjs'
 import { builder, host } from '../platform.mjs'
 import { projectInfo, projectManifest, sdkDirectory, sdkVersion, uniAppSdk } from '../project.mjs'
 
@@ -59,4 +61,95 @@ test('传统 Android 和 iOS SDK 必须是完整且匹配的版本', (t) => {
 		join(root, '.local/uniapp-sdk/ios', sdkVersion, 'SDK')
 	)
 	assert.throws(() => uniAppSdk(android, 'android', '5.39.2026120809'), /不匹配/)
+})
+
+function androidFixture(t) {
+	const root = mkdtempSync(join(tmpdir(), 'tao-packx-android-'))
+	t.after(() => rmSync(root, { recursive: true, force: true }))
+	put(join(root, 'SDK/assets/data/dcloud_control.xml'), '<app appid="demo"/>')
+	put(join(root, 'SDK/assets/data/dcloud_properties.xml'), '<properties><features/></properties>')
+	for (const name of [
+		'lib.5plus.base-release',
+		'android-gif-drawable',
+		'uniapp-v8-release',
+		'oaid_sdk',
+		'install-apk-release',
+		'breakpad-build-release',
+		'oauth-univerify-release',
+		'oauth-weixin-release',
+		'share-weixin-release',
+		'payment-weixin-release'
+	]) {
+		const aar = new AdmZip()
+		aar.addFile('name', Buffer.from(name))
+		put(join(root, 'SDK/libs', name + '.aar'), aar.toBuffer())
+	}
+	return {
+		project: join(root, '示例项目'),
+		sdk: root,
+		dir: join(root, 'build'),
+		packageName: 'com.example.test',
+		manifest: { id: '__UNI__test' }
+	}
+}
+
+test('Android 一键登录缺少 ID 时给出配置教程，按提示填写后沿用其他配置', (t) => {
+	const args = {
+		...androidFixture(t),
+		source: {
+			'app-plus': {
+				modules: { OAuth: {} },
+				distribute: { sdkConfigs: { oauth: { univerify: {} } } }
+			}
+		}
+	}
+	const path = join(args.project, 'nativeResources/android/manifestPlaceholders.json')
+
+	assert.throws(
+		() => prepareUniAndroid(args),
+		({ message }) => {
+			assert.match(message, /dev\.dcloud\.net\.cn.*一键登录 → 基础配置/s)
+			assert.ok(message.includes(path))
+			assert.match(message, /重新打包/)
+			assert.deepEqual(JSON.parse(message.split('\n').at(-1)), { GY_APP_ID: '' })
+			return true
+		}
+	)
+	put(path, JSON.stringify({ GY_APP_ID: 'test-id', existing: 'keep' }))
+	const { placeholders } = prepareUniAndroid(args)
+	assert.equal(placeholders.GY_APP_ID, 'test-id')
+	assert.equal(placeholders.GETUI_APPID, 'test-id')
+	assert.equal(placeholders.existing, 'keep')
+})
+
+test('Android 微信分享与支付可独立于微信登录，启用登录后共用一个回调入口', (t) => {
+	const weixin = { appid: 'wx-test' }
+	const sdkConfigs = {
+		oauth: { univerify: { appid: 'test-id' } },
+		share: { weixin },
+		payment: { weixin }
+	}
+	const plus = { modules: { OAuth: {}, Share: {}, Payment: {} }, distribute: { sdkConfigs } }
+	const args = { ...androidFixture(t), source: { 'app-plus': plus } }
+	const entry = join(args.dir, 'java/wxapi/WXEntryActivity.java')
+	const pay = join(args.dir, 'java/wxapi/WXPayEntryActivity.java')
+	const { libraries } = prepareUniAndroid(args)
+	assert.ok(!libraries.some((path) => path.endsWith('oauth-weixin-release.aar')))
+	assert.match(
+		readFileSync(entry, 'utf8'),
+		/extends io\.dcloud\.share\.mm\.AbsWXCallbackActivity/
+	)
+	assert.match(
+		readFileSync(pay, 'utf8'),
+		/extends io\.dcloud\.feature\.payment\.weixin\.AbsWXPayCallbackActivity/
+	)
+
+	sdkConfigs.oauth.weixin = weixin
+	prepareUniAndroid(args)
+	assert.match(
+		readFileSync(entry, 'utf8'),
+		/extends io\.dcloud\.feature\.oauth\.weixin\.AbsWXCallbackActivity/
+	)
+	const manifest = readFileSync(join(args.dir, 'AndroidManifest.xml'), 'utf8')
+	assert.equal(manifest.match(/com\.example\.test\.wxapi\.WXEntryActivity/g).length, 1)
 })

@@ -1,11 +1,11 @@
-import { readFileSync, writeFileSync, mkdirSync, readdirSync } from 'node:fs'
-import { join, dirname } from 'node:path'
-import { files } from '../native.mjs'
+import { writeFileSync, mkdirSync, readdirSync } from 'node:fs'
+import { join } from 'node:path'
 
 // 普通 Android 离线 SDK 按功能选择库，不能把示例工程中的全部服务打入应用。
 export function androidModules({
 	sdk,
 	dir,
+	placeholdersPath,
 	packageName,
 	plus,
 	properties,
@@ -69,7 +69,7 @@ export function androidModules({
 		'oauth.weixin': ['OAuth-Weixin', 'io.dcloud.feature.oauth.weixin.WeiXinOAuthService'],
 		'oauth.univerify': ['OAuth-IGETui', 'io.dcloud.feature.igetui.GeTuiOAuthService']
 	}
-	const wx = new Set()
+	const wxCallbacks = {}
 	const placeholders = plan.placeholders
 	let wxid
 	const allow = (...items) => permissions(items.map((p) => 'android.permission.' + p))
@@ -131,7 +131,15 @@ export function androidModules({
 				const id = cfg.appid || placeholders.GY_APP_ID || placeholders.GETUI_APPID
 				if (!id)
 					throw new Error(
-						'一键登录需要在 nativeResources/android/manifestPlaceholders.json 填写离线一键登录应用 ID（GY_APP_ID）'
+						[
+							'一键登录缺少离线应用 ID（GY_APP_ID）。',
+							'1. 登录 DCloud 开发者中心 https://dev.dcloud.net.cn/',
+							'   在「一键登录 → 基础配置」复制当前应用的「一键登录应用ID（离线打包使用）」。',
+							'2. 新建或打开以下文件，已有配置请保留。',
+							placeholdersPath,
+							'3. 将复制的 ID 填入空引号内，保存后重新打包。',
+							'{ "GY_APP_ID": "" }'
+						].join('\n')
 					)
 				Object.assign(placeholders, {
 					GY_APP_ID: id,
@@ -145,30 +153,27 @@ export function androidModules({
 				if (!cfg.appid || (wxid && wxid !== cfg.appid))
 					throw new Error('微信支付、分享与登录请填写一致的 appid')
 				wxid = cfg.appid
-				wx.add(group === 'payment' ? 'WXPayEntryActivity' : 'WXEntryActivity')
+				// 分享和登录共用入口，启用微信登录时沿用 SDK 示例的登录基类。
+				if (group === 'payment')
+					wxCallbacks.WXPayEntryActivity =
+						'io.dcloud.feature.payment.weixin.AbsWXPayCallbackActivity'
+				else if (group === 'oauth')
+					wxCallbacks.WXEntryActivity =
+						'io.dcloud.feature.oauth.weixin.AbsWXCallbackActivity'
+				else wxCallbacks.WXEntryActivity ??= 'io.dcloud.share.mm.AbsWXCallbackActivity'
 				allow('MODIFY_AUDIO_SETTINGS')
 			}
 		}
 	}
-	if (wx.size) {
+	if (wxid) {
 		plan.maven.push('com.tencent.mm.opensdk:wechat-sdk-android-without-mta:6.8.0')
 		application('meta-data', { name: 'WX_APPID', value: wxid })
-		const samples = files(sdk)
-		for (const name of wx) {
-			const sample = samples.find(
-				(path) =>
-					path.endsWith('wxapi/' + name + '.java') ||
-					path.endsWith('wxapi\\' + name + '.java')
-			)
-			if (!sample) throw new Error('请保留 Android SDK 示例工程中的 wxapi/' + name + '.java')
-			const out = join(dir, 'java/wxapi', name + '.java')
-			mkdirSync(dirname(out), { recursive: true })
+		const wxapi = join(dir, 'java/wxapi')
+		mkdirSync(wxapi, { recursive: true })
+		for (const [name, base] of Object.entries(wxCallbacks)) {
 			writeFileSync(
-				out,
-				readFileSync(sample, 'utf8').replace(
-					/package\s+[\w.]+;/,
-					'package ' + packageName + '.wxapi;'
-				)
+				join(wxapi, name + '.java'),
+				`package ${packageName}.wxapi;\n\npublic class ${name} extends ${base} {}\n`
 			)
 			const pay = name === 'WXPayEntryActivity'
 			if (pay)
