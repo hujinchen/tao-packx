@@ -38,6 +38,10 @@ export function androidModules({
 		'breakpad-build-release'
 	])
 		include(prefix)
+	if (plan.debugBase) {
+		include('debug-server-release')
+		plan.maven.push('com.squareup.okhttp3:okhttp:3.12.12')
+	}
 	const modules = plus.modules ?? {}
 	const configs = plus.distribute?.sdkConfigs ?? {}
 	const features = properties.getElementsByTagName('features')[0]

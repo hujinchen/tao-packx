@@ -15,6 +15,7 @@ import { homedir } from 'node:os'
 import { parse } from 'jsonc-parser'
 import plist from 'plist'
 import { run, exportApp } from './platform.mjs'
+import { debugBasePath } from './project.mjs'
 import { writeProject } from './ios/xcode.mjs'
 
 const capture = { stdio: 'pipe' }
@@ -30,7 +31,7 @@ export function checkXcode(classic = false) {
 	}
 }
 
-export function signingInfo(profile, bundle, identities, now = Date.now()) {
+export function signingInfo(profile, bundle, identities, now = Date.now(), debugBase = false) {
 	if (!/^[a-zA-Z0-9-]+(?:\.[a-zA-Z0-9-]+)+$/.test(bundle ?? ''))
 		throw new Error('请填写合法的 Bundle ID，例如 com.example.demo')
 	if (!profile?.Entitlements || !Array.isArray(profile.ApplicationIdentifierPrefix))
@@ -69,6 +70,8 @@ export function signingInfo(profile, bundle, identities, now = Date.now()) {
 			: profile.ProvisionedDevices?.length
 				? 'release-testing'
 				: 'app-store-connect'
+	if (debugBase && method === 'app-store-connect')
+		throw new Error('自定义调试基座无法使用 App Store 描述文件，请使用可在真机安装的描述文件')
 	return { uuid: profile.UUID, team: profile.TeamIdentifier[0], identity, method }
 }
 
@@ -124,7 +127,7 @@ const dependencies = {
 	'uni-install-wgt': ['uni-fileSystemManager', 'uni-zstd-decompress']
 }
 
-export function prepareIos(project, resources, manifest, sdk, dir) {
+export function prepareIos(project, resources, manifest, sdk, dir, debugBase = false) {
 	mkdirSync(dir, { recursive: true })
 	const info = {
 		'CFBundleDisplayName': manifest.name,
@@ -147,7 +150,6 @@ export function prepareIos(project, resources, manifest, sdk, dir) {
 		},
 		'uniapp-x': {
 			appid: manifest.id,
-			ipatype: 2,
 			channel: 'appstore',
 			initPrivacyAuthorization: true
 		}
@@ -220,6 +222,7 @@ export function prepareIos(project, resources, manifest, sdk, dir) {
 		'KSCrash',
 		'DCloudUniExtComponent'
 	])
+	if (debugBase) libraries.add('DCloudDebugServe')
 	const nativeLibraries = new Set()
 	const native = join(project, 'nativeResources/ios')
 	const overlays = [project, native]
@@ -367,7 +370,8 @@ export function prepareIos(project, resources, manifest, sdk, dir) {
 		CFBundleShortVersionString: manifest.version.name
 	})
 	info['uniapp-x'].appid = manifest.id
-	info['uniapp-x'].ipatype = 2
+	info['uniapp-x'].ipatype = debugBase ? 1 : 2
+	if (debugBase) info.UIFileSharingEnabled = true
 	info['uniapp-x'].uniRuntimeVersion = manifest['uni-app-x'].compilerVersion
 	writeFileSync(join(dir, 'Info.plist'), plist.build(info))
 	writeFileSync(join(dir, 'App.entitlements'), plist.build(entitlements))
@@ -429,7 +433,7 @@ export function prepareIos(project, resources, manifest, sdk, dir) {
 		})
 	}
 	targets.push({
-		name: 'PackX',
+		name: debugBase ? 'UniAppX' : 'PackX',
 		sources: [join(import.meta.dirname, 'ios/AppDelegate.swift')],
 		resources: appResources,
 		libraries: linked,
@@ -452,7 +456,15 @@ export function prepareIos(project, resources, manifest, sdk, dir) {
 	}
 }
 
-export async function buildIos({ project, bundle, profile, icon, workspace, tool }) {
+export async function buildIos({
+	project,
+	bundle,
+	profile,
+	icon,
+	workspace,
+	tool,
+	debugBase = false
+}) {
 	const begin = Date.now()
 	checkXcode()
 	if (!profile || !existsSync(resolve(profile)))
@@ -461,15 +473,17 @@ export async function buildIos({ project, bundle, profile, icon, workspace, tool
 	const sign = signingInfo(
 		mobile,
 		bundle,
-		run('security', ['find-identity', '-v', '-p', 'codesigning'], capture)
+		run('security', ['find-identity', '-v', '-p', 'codesigning'], capture),
+		Date.now(),
+		debugBase
 	)
 	if (icon && (!existsSync(icon) || !/\.(png|jpe?g)$/i.test(icon)))
 		throw new Error('请指定存在的 PNG 或 JPEG 图标')
 	const sdk = await ensureVaporSdk(join(workspace, '.local'), 'ios', tool.version)
 	const { resources, manifest } = await exportApp(project, 'ios', undefined, tool)
 	if (!/^\d+$/.test(String(manifest.version.code))) throw new Error('iOS versionCode 必须是整数')
-	const dir = join(workspace, '.local/build/ios', bundle)
-	const plan = prepareIos(project, resources, manifest, sdk, dir)
+	const dir = join(workspace, '.local/build', debugBase ? 'ios-base' : 'ios', bundle)
+	const plan = prepareIos(project, resources, manifest, sdk, dir, debugBase)
 	const app = plan.targets.at(-1)
 	Object.assign(app.settings, {
 		PRODUCT_BUNDLE_IDENTIFIER: bundle,
@@ -588,14 +602,20 @@ export async function buildIos({ project, bundle, profile, icon, workspace, tool
 		info.CFBundleIdentifier !== bundle ||
 		String(info.CFBundleVersion) !== String(manifest.version.code) ||
 		info['uniapp-x']?.appid !== manifest.id ||
+		info['uniapp-x'].ipatype !== (debugBase ? 1 : 2) ||
+		(debugBase && !info.UIFileSharingEnabled) ||
 		['manifest.json', 'app-service.js', 'app-config.js', 'bytes'].some(
 			(p) => !existsSync(join(www, p))
 		)
 	)
 		throw new Error('IPA 的标识、版本或发行资源校验失败')
-	const output = process.env.TAO_PACKX_OUTPUT || join(workspace, 'output')
-	mkdirSync(output, { recursive: true })
-	const file = join(output, [bundle, manifest.version.code, sign.method].join('-') + '.ipa')
+	const file = debugBase
+		? debugBasePath(project, 'ios')
+		: join(
+				process.env.TAO_PACKX_OUTPUT || join(workspace, 'output'),
+				[bundle, manifest.version.code, sign.method].join('-') + '.ipa'
+			)
+	mkdirSync(dirname(file), { recursive: true })
 	copyFileSync(ipa[0], file)
 	process.send?.({ file })
 	console.log('打包完成，用时 ' + ((Date.now() - begin) / 1000).toFixed(1) + ' 秒', file)

@@ -13,8 +13,7 @@ def nativeDir = file(providers.gradleProperty('nativeDir').get())
 def json = groovy.json.JsonOutput
 
 def ownSigning = providers.gradleProperty('ownSigning').isPresent()
-def signing = ownSigning ? "signed" : "test"
-layout.buildDirectory.set(rootProject.layout.projectDirectory.dir("../.local/build/$packageName/$signing"))
+layout.buildDirectory.set(nativeDir.parentFile)
 def appIcon = providers.gradleProperty('appIcon').orNull
 
 def syncAssets = tasks.register('syncAppAssets', Sync) {

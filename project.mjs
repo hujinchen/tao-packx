@@ -196,3 +196,27 @@ export function verifyApk(badging, entries, manifest, packageName, native = {}) 
 		throw new Error('APK 校验失败，请检查包名、版本、启动页、发行资源与 ABI。')
 	}
 }
+
+export function debugBasePath(project, platform, projectType) {
+	const name =
+		platform === 'ios'
+			? 'iOS_debug.ipa'
+			: projectType === 'uni-app'
+				? 'android_debug.apk'
+				: 'android_debug_vapor.apk'
+	return join(project, 'unpackage/debug', name)
+}
+
+export function verifyDebugBase(xmltree, classic, debugBase) {
+	const nodes = xmltree.split(/^\s*E: /m)
+	const service = nodes.some(
+		(node) =>
+			node.startsWith('service ') && node.includes('="io.dcloud.debug.WebSocketService"')
+	)
+	const flag = nodes.find(
+		(node) => node.startsWith('meta-data ') && node.includes('="DCLOUD_DEBUG"')
+	)
+	const enabled = /android:value\([^)]*\)=\(type 0x12\)0x(?:ffffffff|1)\b/i.test(flag)
+	if (service !== debugBase || enabled !== (!classic && debugBase))
+		throw new Error('APK 的 DCloud 调试服务或 DCLOUD_DEBUG 与打包类型不符')
+}

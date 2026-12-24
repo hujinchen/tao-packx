@@ -26,13 +26,24 @@ if (!defaults.mac) $('platform').querySelector('[value="ios"]').textContent = 'i
 $('version').textContent = 'Tao PackX ' + defaults.version
 let home = $('home').value
 let ide = $('ide').value
+function updatePackageMode() {
+	const base = $('debugBase').checked
+	const ios = $('platform').value === 'ios'
+	$('outputFields').hidden = $('outputFields').disabled = base
+	$('baseHint').hidden = !base
+	$('baseHint').textContent =
+		'仅供 HBuilderX 真机调试。将覆盖项目 unpackage/debug 下的同名基座。' +
+		(ios ? '请使用可在真机安装的描述文件，Safari 调试需开发证书。' : '')
+	steps[1].textContent = base ? '生成自定义调试基座' : ios ? '构建并签名 IPA' : '构建 Release APK'
+	$('reveal').hidden = true
+}
 function updatePlatform() {
 	$('allowMissingPlugins').checked = false
 	const ios = $('platform').value === 'ios'
 	$('iosFields').hidden = $('iosFields').disabled = !ios
 	for (const id of ['androidPackage', 'androidSigning']) $(id).hidden = $(id).disabled = ios
 	$('revealLabel').textContent = ios ? '查看 IPA' : '查看 APK'
-	steps[1].textContent = ios ? '构建并签名 IPA' : '构建 Release APK'
+	updatePackageMode()
 	$('environmentHint').textContent = ios
 		? projectData?.projectType === 'uni-app'
 			? '需使用匹配 HBuilderX 的 DCloud iOS 离线 SDK，并安装 Xcode 与 CocoaPods。'
@@ -41,7 +52,6 @@ function updatePlatform() {
 			? 'Android Studio 可选。需准备匹配 HBuilderX 的 DCloud Android 离线 SDK。'
 			: '工具链、缓存和测试密钥保存在工作目录的 .local 下。'
 	updateClassicFields()
-	$('reveal').hidden = true
 }
 $('platform').onchange = async () => {
 	updatePlatform()
@@ -59,6 +69,7 @@ function config() {
 		home,
 		ide,
 		online: $('online').checked,
+		debugBase: $('debugBase').checked,
 		projectType: projectData?.projectType || 'uni-app-x',
 		sdks
 	}
@@ -306,7 +317,9 @@ async function check() {
 					? '安装工具链'
 					: state.allowMissing
 						? '风险打包'
-						: '开始打包'
+						: values.debugBase
+							? '生成调试基座'
+							: '开始打包'
 	$('start').type = ready && !state.blocked ? 'submit' : 'button'
 	showBuilder(state)
 	$('start').disabled = running
@@ -461,6 +474,10 @@ $('form').oninput = ({ target }) => {
 }
 $('form').onchange = ({ target }) => {
 	const { id } = target
+	if (target.name === 'packageMode') {
+		updatePackageMode()
+		void check()
+	}
 	if (target.name === 'sign') updateSigning()
 	if (target.name === 'sign' || id === 'online' || names.includes(id)) savePreferences()
 	if (target.name === 'sign' || id === 'store' || id === 'alias')
@@ -545,9 +562,13 @@ async function run(action) {
 			status(
 				setup
 					? '工具链已就绪'
-					: result.file?.includes('-risk')
-						? '风险包完成，基础校验通过'
-						: '打包完成，校验通过',
+					: values.debugBase
+						? values.allowMissingPlugins
+							? '调试基座已生成，请核对风险打包日志'
+							: '调试基座已生成，校验通过'
+						: result.file?.includes('-risk')
+							? '风险包完成，基础校验通过'
+							: '打包完成，校验通过',
 				'success'
 			)
 			if (!setup) {

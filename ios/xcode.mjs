@@ -44,9 +44,11 @@ export function writeProject(dir, targets, deploymentTarget) {
 		projectRoot: '',
 		targets: []
 	})
+	const appName = targets.find((t) => t.name === 'PackX' || t.name === 'UniAppX')?.name
+	if (!appName) throw new Error('iOS 工程缺少主应用 target')
 	const refs = new Map()
 	for (const target of targets) {
-		const app = target.name === 'PackX'
+		const app = target.name === appName
 		const product = file(
 			target.name + (app ? '.app' : '.framework'),
 			app ? 'wrapper.application' : 'wrapper.framework',
@@ -147,7 +149,7 @@ export function writeProject(dir, targets, deploymentTarget) {
 			'PBXFrameworksBuildPhase',
 			libraries.map((r) => build(r))
 		)
-		if (target.name === 'PackX') {
+		if (target.name === appName) {
 			phase(
 				'PBXCopyFilesBuildPhase',
 				[
@@ -182,8 +184,7 @@ export function writeProject(dir, targets, deploymentTarget) {
 				rootObject: project
 			})
 	)
-	const app = refs.get('PackX')
-	if (!app) throw new Error('iOS 工程缺少主应用 target')
+	const app = refs.get(appName)
 	const schemes = join(path, 'xcshareddata/xcschemes')
 	mkdirSync(schemes, { recursive: true })
 	writeFileSync(
@@ -191,7 +192,7 @@ export function writeProject(dir, targets, deploymentTarget) {
 		`<?xml version="1.0" encoding="UTF-8"?>
 <Scheme LastUpgradeVersion="2600" version="1.7">
   <BuildAction parallelizeBuildables="YES" buildImplicitDependencies="YES"><BuildActionEntries>
-    <BuildActionEntry buildForTesting="YES" buildForRunning="YES" buildForProfiling="YES" buildForArchiving="YES" buildForAnalyzing="YES"><BuildableReference BuildableIdentifier="primary" BlueprintIdentifier="${app.id}" BuildableName="PackX.app" BlueprintName="PackX" ReferencedContainer="container:PackX.xcodeproj"/></BuildActionEntry>
+    <BuildActionEntry buildForTesting="YES" buildForRunning="YES" buildForProfiling="YES" buildForArchiving="YES" buildForAnalyzing="YES"><BuildableReference BuildableIdentifier="primary" BlueprintIdentifier="${app.id}" BuildableName="${appName}.app" BlueprintName="${appName}" ReferencedContainer="container:PackX.xcodeproj"/></BuildActionEntry>
   </BuildActionEntries></BuildAction>
   <TestAction buildConfiguration="Debug" selectedDebuggerIdentifier="Xcode.DebuggerFoundation.Debugger.LLDB" selectedLauncherIdentifier="Xcode.DebuggerFoundation.Launcher.LLDB" shouldUseLaunchSchemeArgsEnv="YES"/>
   <LaunchAction buildConfiguration="Debug" selectedDebuggerIdentifier="Xcode.DebuggerFoundation.Debugger.LLDB" selectedLauncherIdentifier="Xcode.DebuggerFoundation.Launcher.LLDB" launchStyle="0" useCustomWorkingDirectory="NO" ignoresPersistentStateOnLaunch="NO" debugServiceExtension="internal" allowLocationSimulation="YES"/>

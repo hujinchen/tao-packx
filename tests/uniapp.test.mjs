@@ -159,3 +159,23 @@ test('Android 微信分享与支付可独立于微信登录，启用登录后共
 	const manifest = readFileSync(join(args.dir, 'AndroidManifest.xml'), 'utf8')
 	assert.equal(manifest.match(/com\.example\.test\.wxapi\.WXEntryActivity/g).length, 1)
 })
+
+test('普通 Android 仅在生成调试基座时引入调试库并开启根节点同步', (t) => {
+	const args = { ...androidFixture(t), source: { 'app-plus': {} }, debugBase: true }
+	const config = join(args.dir, 'assets/data/dcloud_control.xml')
+	put(
+		join(args.sdk, 'SDK/assets/data/dcloud_control.xml'),
+		'<hbuilder><apps><app appid="demo" debug="true"/></apps></hbuilder>'
+	)
+	assert.throws(() => prepareUniAndroid(args), /debug-server/)
+	put(join(args.sdk, 'SDK/libs/debug-server-release.aar'), new AdmZip().toBuffer())
+	const debug = prepareUniAndroid(args)
+	assert.ok(debug.libraries.some((p) => p.endsWith('debug-server-release.aar')))
+	assert.match(
+		readFileSync(config, 'utf8'),
+		/<hbuilder debug="true" syncDebug="true"><apps><app appid="__UNI__test"\/>/
+	)
+	const release = prepareUniAndroid({ ...args, debugBase: false })
+	assert.ok(!release.libraries.some((p) => p.includes('debug-server')))
+	assert.doesNotMatch(readFileSync(config, 'utf8'), /debug/i)
+})

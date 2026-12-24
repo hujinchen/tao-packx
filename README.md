@@ -2,7 +2,7 @@
 
 Tao PackX 是一款开源的 **uni-app / uni-app x 本地打包工具**，支持在本机编译和签名 Android 与 iOS 应用。依赖云端专属插件的普通 uni-app 项目可从桌面端转到 HBuilderX 手动云打包。
 
-uni-app x Vapor 项目支持 HBuilder V 和 HBuilderX。普通 uni-app Vue2/Vue3 项目使用 HBuilderX，并使用 DCloud 传统 Android/iOS 离线 SDK。HBuilderX 导出资源后，Gradle 或 Xcode 负责生成 Android Release APK 或 iOS IPA。首次下载工具链或新增依赖时需要联网。
+uni-app x Vapor 项目支持 HBuilder V 和 HBuilderX。普通 uni-app Vue2/Vue3 项目使用 HBuilderX，并使用 DCloud 传统 Android/iOS 离线 SDK。开发工具导出资源后，Gradle 或 Xcode 负责生成正式包或供 HBuilderX 真机运行的自定义调试基座。首次下载工具链或新增依赖时需要联网。
 
 项目还在开发中，以下步骤从源码开始。第一次使用建议先用桌面版。
 
@@ -32,13 +32,35 @@ npm start
 4. 按所选平台配置签名。
     - **Android** 普通 uni-app 需使用与 DCloud AppKey 绑定的签名，测试签名也要匹配。用自有签名时，选择签名文件，填写别名和两个密码。首次打包请勾选「允许 Gradle 联网下载依赖」。
     - **iOS** 选择描述文件，确认它与 Bundle ID、证书和应用能力匹配。工具会自动识别分发方式。
-5. 点击「开始打包」。成功后点「查看 APK」或「查看 IPA」即可定位文件。
+5. 在「打包类型」中选择「正式包」（默认）或「自定义调试基座」，点击「开始打包」或「生成调试基座」。成功后点「查看 APK」或「查看 IPA」即可定位文件。
 
-**成品在哪？** 用 `npm start` 启动时默认放在仓库的 `output/`。用安装版时默认放在系统下载目录的 `Tao PackX` 文件夹。手动选过输出目录后，以界面显示的路径为准。
+**正式包在哪？** 用 `npm start` 启动时默认放在仓库的 `output/`。用安装版时默认放在系统下载目录的 `Tao PackX` 文件夹。手动选过输出目录后，以界面显示的路径为准。
 
 **哪些设置会保留？** 桌面版自动记住上次选择的项目和平台，按项目目录、AppID 和项目类型保存包名、签名方式、证书路径、别名、联网选项、图标、输出目录、Bundle ID 和描述文件路径。风险打包每次都要重新勾选。
 
 AppKey 和签名密码默认只用于本次打包。个人电脑可分别勾选「使用系统加密记住」，加密后保存在当前用户的应用数据目录。AppKey 按项目和平台区分，两个密码还会区分签名文件和别名。Linux 需要 GNOME Keyring 或 KDE Wallet。取消勾选会删除当前对应的保存记录。共用系统账号时请勿勾选。
+
+## 生成自定义调试基座
+
+桌面版选择「自定义调试基座」后，输出目录固定为目标项目的 `unpackage/debug/`。命令行在原打包命令后加 `--debug-base` 即可。首次构建 Android 基座请允许 Gradle 联网下载调试依赖。
+
+```powershell
+node packx.mjs "D:\App\我的项目" --debug-base --online
+```
+
+普通 uni-app 仍需匹配的离线 SDK 和 AppKey。Android 的签名选择与打包类型相互独立，单选测试签名不会启用调试。iOS 需要 Mac 和可直接安装到目标设备的签名，Safari 调试请用开发证书。App Store 描述文件不能用于基座。
+
+| 目标                    | 基座文件名                |
+| ----------------------- | ------------------------- |
+| 普通 uni-app Android    | `android_debug.apk`       |
+| uni-app x Vapor Android | `android_debug_vapor.apk` |
+| iOS 真机                | `iOS_debug.ipa`           |
+
+每次成功生成都会覆盖项目中同名的基座，忽略 `TAO_PACKX_OUTPUT`，不改动正式包的输出设置。失败后可能留有旧基座，请核对本次日志。风险打包跳过的插件在基座中也不可用。
+
+在 HBuilderX 中打开同一个项目，进入「运行 → 运行到手机或模拟器」，选择对应平台的「自定义基座 → 本地基座」。检查控制台日志，修改页面并保存，确认设备刷新。更换 SDK、增删原生模块或修改原生插件后请重新生成基座。**调试基座仅供开发使用，请勿发布。** 上线前切回「正式包」重新构建。
+
+参阅 [HBuilderX 真机运行](https://uniapp.dcloud.net.cn/tutorial/run/run-app)、[普通 Android](https://nativesupport.dcloud.net.cn/AppDocs/usesdk/android)、[普通 iOS](https://nativesupport.dcloud.net.cn/AppDocs/usesdk/ios)、[Vapor Android](https://doc.dcloud.net.cn/uni-app-x/native/debug/android.html) 和 [Vapor iOS](https://doc.dcloud.net.cn/uni-app-x/native/debug/ios.html) 的离线配置说明。
 
 ## 用命令行打包
 
@@ -83,7 +105,7 @@ node packx.mjs /path/to/project --platform ios \
 
 两个平台都可以加 `--icon static/icon.png`，支持 PNG 和 JPEG。相对路径从**要打包的项目根目录**算起，也可以传绝对路径。
 
-命令行默认把仓库根目录作为工作目录，成品放在工作目录的 `output/`。要换工作目录，在安装工具链前设置 `TAO_PACKX_HOME`，打包时保持相同的值。只想换成品位置，设置 `TAO_PACKX_OUTPUT` 即可。
+命令行默认把仓库根目录作为工作目录，正式包放在工作目录的 `output/`。要换工作目录，在安装工具链前设置 `TAO_PACKX_HOME`，打包时保持相同的值。只想换成品位置，设置 `TAO_PACKX_OUTPUT` 即可。
 
 | 文件名示例                                   | 含义                                             |
 | -------------------------------------------- | ------------------------------------------------ |

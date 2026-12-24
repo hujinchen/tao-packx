@@ -29,6 +29,7 @@ test('iOS 签名匹配证书私钥、应用标识、有效期和四种分发渠�
 		identity,
 		method: 'app-store-connect'
 	})
+	assert.throws(() => signingInfo(profile, 'com.example.app', identity, now, true), /App Store/)
 	assert.equal(check({ ...profile, ProvisionsAllDevices: true }).method, 'enterprise')
 	assert.equal(check({ ...profile, ProvisionedDevices: ['device'] }).method, 'release-testing')
 	assert.equal(
@@ -100,6 +101,11 @@ test('iOS 只读取本次资源，保留 Android 默认入口，生成可区分�
 		settings: {}
 	}
 	const path = writeProject(dir, [target], '15.0')
+	const debug = writeProject(join(dir, 'debug'), [{ ...target, name: 'UniAppX' }], '15.0')
+	assert.match(
+		readFileSync(join(debug, 'xcshareddata/xcschemes/PackX-Archive.xcscheme'), 'utf8'),
+		/BuildableName="UniAppX.app" BlueprintName="UniAppX"/
+	)
 	const pbx = readFileSync(join(path, 'project.pbxproj'), 'utf8')
 	assert.match(pbx, /SUPPORTED_PLATFORMS.*iphoneos/)
 	assert.match(pbx, /PBXSourcesBuildPhase/)

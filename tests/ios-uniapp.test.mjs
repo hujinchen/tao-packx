@@ -1,6 +1,14 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { mkdtempSync, mkdirSync, writeFileSync, readFileSync, rmSync, existsSync } from 'node:fs'
+import {
+	mkdtempSync,
+	mkdirSync,
+	writeFileSync,
+	readFileSync,
+	rmSync,
+	existsSync,
+	renameSync
+} from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join, dirname } from 'node:path'
 import plist from 'plist'
@@ -186,4 +194,24 @@ test('普通 uni-app iOS 通过 SDK 的本地 Pod 引入登录、定位、分享
 	)
 	write(join(app, 'app'), 'empty')
 	assert.throws(() => verifyUniAppIos(app, info, plan, args.bundle, args.appKey), /实现/)
+})
+
+test('iOS 基座兼容官方 SDK 根目录 control.xml，启用文件共享并核对调试标记', (t) => {
+	const args = fixture(t)
+	const src = join(args.sdkPath, 'HBuilder-Hello/HBuilder')
+	renameSync(join(src, 'Pandora/control.xml'), join(src, 'control.xml'))
+	const plan = prepareUniAppIos({ ...args, debugBase: true })
+	const app = dirname(plan.plistPath)
+	const info = plist.parse(readFileSync(plan.plistPath, 'utf8'))
+	assert.equal(info.UIFileSharingEnabled, true)
+	verifyUniAppIos(app, info, plan, args.bundle, args.appKey)
+	assert.throws(
+		() => verifyUniAppIos(app, info, { ...plan, debugBase: false }, args.bundle, args.appKey),
+		/调试配置/
+	)
+	const release = prepareUniAppIos(args)
+	assert.doesNotMatch(
+		readFileSync(join(dirname(release.plistPath), 'control.xml'), 'utf8'),
+		/debug/i
+	)
 })

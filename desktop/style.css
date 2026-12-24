@@ -196,7 +196,7 @@ time {
 	border-radius: 7px;
 	padding: 5px 32px 5px 9px;
 	appearance: none;
-	background: url("platform-arrow.svg") no-repeat right 11px center;
+	background: url('platform-arrow.svg') no-repeat right 11px center;
 	font-size: 14px;
 }
 .hint {

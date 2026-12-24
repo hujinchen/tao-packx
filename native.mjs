@@ -103,9 +103,17 @@ export function manifestPermissions(main) {
 	return permissions
 }
 
-export function prepareNative(project, resources, manifest, dir) {
+export function prepareNative(project, resources, manifest, dir, debugBase = false) {
 	const config = manifest['app-android'].distribute
 	const plan = resolveModules(config.modules)
+	if (debugBase) {
+		plan.metadata.DCLOUD_DEBUG = 'true'
+		plan.sdkFiles.push('debug-server-release.aar')
+		plan.maven.push(
+			'net.lingala.zip4j:zip4j:2.11.5',
+			'com.squareup.leakcanary:leakcanary-android:2.14'
+		)
+	}
 	const root = join(dirname(resources), 'uni_modules')
 	const plugins = []
 	const repositories = new Set()
@@ -179,6 +187,8 @@ export function prepareNative(project, resources, manifest, dir) {
 	}
 	const permissions = manifestPermissions(main)
 	permissions(config.permissions)
+	if (debugBase)
+		permissions(['android.permission.INTERNET', 'android.permission.ACCESS_NETWORK_STATE'])
 	let phoneState = false
 	const serializer = new XMLSerializer()
 	function manifestFile(path, out) {

@@ -239,9 +239,11 @@ ipcMain.handle('run', async (_, action, config) => {
 		if (sdk) args.push('--sdk', sdk)
 	}
 	if (!setup) {
-		if (!isAbsolute(project) || !isAbsolute(output)) throw new Error('请选择项目目录和输出目录')
+		if (!isAbsolute(project) || (!config.debugBase && !isAbsolute(output)))
+			throw new Error('请选择项目目录和输出目录')
 		if (projectType === 'uni-app' && appkey) env.TAO_PACKX_APPKEY = appkey
-		env.TAO_PACKX_OUTPUT = output
+		if (config.debugBase) args.push('--debug-base')
+		else env.TAO_PACKX_OUTPUT = output
 		args.push(project)
 		if (projectType === 'uni-app' && config.allowMissingPlugins)
 			args.push('--allow-missing-plugins')

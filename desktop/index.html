@@ -140,8 +140,22 @@
 						<div class="picker">
 							<input id="icon" placeholder="选择 PNG 或 JPEG，留空使用默认图标" />
 						</div>
-						<label for="output">输出目录</label>
-						<div class="picker"><input id="output" required /></div>
+						<label>打包类型</label>
+						<div class="segment">
+							<label>
+								<input type="radio" name="packageMode" id="release" checked />
+								正式包
+							</label>
+							<label>
+								<input type="radio" name="packageMode" id="debugBase" />
+								自定义调试基座
+							</label>
+						</div>
+						<p class="hint" id="baseHint" hidden></p>
+						<fieldset id="outputFields">
+							<label for="output">输出目录</label>
+							<div class="picker"><input id="output" required /></div>
+						</fieldset>
 						<fieldset id="androidSigning">
 							<label>签名方式</label>
 							<div class="segment">

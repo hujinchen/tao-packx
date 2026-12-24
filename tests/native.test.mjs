@@ -6,7 +6,7 @@ import { dirname, join } from 'node:path'
 import AdmZip from 'adm-zip'
 import { prepareNative, verifyRegistration } from '../native.mjs'
 import { resolveModules } from '../modules.mjs'
-import { readExport, projectInfo } from '../project.mjs'
+import { readExport, projectInfo, verifyDebugBase, debugBasePath } from '../project.mjs'
 
 function fixture(t, distribute = {}) {
 	const project = mkdtempSync(join(tmpdir(), 'tao-packx 原生-'))
@@ -162,4 +162,34 @@ test('官方模块递归补齐依赖并合并同名服务，缺失凭据和冲�
 	)
 	assert.throws(() => resolveModules({ 'uni-oauth': { weixin: {} } }), /appid/)
 	assert.throws(() => resolveModules({ 'uni-ad': {} }), /尚未适配/)
+})
+
+test('Vapor 基座按需接入调试服务，正式包隔离，文件名遵循 HBuilderX 约定', (t) => {
+	const { project, dir, plan } = fixture(t)
+	const { resources, manifest } = readExport(project, 0)
+	const debug = prepareNative(project, resources, manifest, dir, true)
+	assert.ok(debug.sdkFiles.includes('debug-server-release.aar'))
+	assert.ok(debug.maven.some((d) => d.includes('leakcanary-android')))
+	const path = join(dir, 'AndroidManifest.xml')
+	const xml = readFileSync(path, 'utf8')
+	assert.match(xml, /DCLOUD_DEBUG/)
+	assert.match(xml, /ACCESS_NETWORK_STATE/)
+	assert.match(xml, /android.permission.INTERNET/)
+	assert.ok(!plan().sdkFiles.includes('debug-server-release.aar'))
+	assert.doesNotMatch(readFileSync(path, 'utf8'), /DCLOUD_DEBUG/)
+	const service = 'E: service (line=2)\n A: android:name(0x01)="io.dcloud.debug.WebSocketService"'
+	const meta =
+		'\n E: meta-data (line=3)\n A: android:name(0x01)="DCLOUD_DEBUG"\n A: android:value(0x02)=(type 0x12)0xffffffff'
+	verifyDebugBase(service + meta, false, true)
+	verifyDebugBase(service, true, true)
+	verifyDebugBase('', false, false)
+	assert.throws(() => verifyDebugBase(service, false, true), /调试服务/)
+	assert.throws(() => verifyDebugBase(service + meta, false, false), /调试服务/)
+	for (const [platform, type, file] of [
+		['android', 'uni-app-x', 'android_debug_vapor.apk'],
+		['android', 'uni-app', 'android_debug.apk'],
+		['ios', 'uni-app', 'iOS_debug.ipa'],
+		['ios', 'uni-app-x', 'iOS_debug.ipa']
+	])
+		assert.equal(debugBasePath(project, platform, type), join(project, 'unpackage/debug', file))
 })

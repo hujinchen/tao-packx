@@ -35,6 +35,7 @@ export function prepareUniAndroid({
 	dir,
 	workspace,
 	allowMissingPlugins = false,
+	debugBase = false,
 	packageName,
 	source = projectManifest(project)
 }) {
@@ -69,6 +70,10 @@ export function prepareUniAndroid({
 		el.removeAttribute('debug')
 		el.removeAttribute('syncDebug')
 	}
+	if (debugBase) {
+		doc.documentElement.setAttribute('debug', 'true')
+		doc.documentElement.setAttribute('syncDebug', 'true')
+	}
 	writeFileSync(control, serialize(doc))
 	const propertiesPath = join(data, 'dcloud_properties.xml')
 	const properties = load(propertiesPath)
@@ -83,7 +88,10 @@ export function prepareUniAndroid({
 	}
 	const permissions = manifestPermissions(main)
 	permissions(config.permissions)
+	if (debugBase)
+		permissions(['android.permission.INTERNET', 'android.permission.ACCESS_NETWORK_STATE'])
 	const plan = {
+		debugBase,
 		minSdk: Math.max(23, Number(config.minSdkVersion ?? 23)),
 		targetSdk: Number(config.targetSdkVersion ?? 36),
 		abis: config.abiFilters?.length ? config.abiFilters : ['arm64-v8a', 'armeabi-v7a'],
@@ -226,7 +234,16 @@ export function prepareUniAndroid({
 	return plan
 }
 
-export function verifyUniApk({ apk, badging, manifest, packageName, native, appkey, xmltree }) {
+export function verifyUniApk({
+	apk,
+	badging,
+	manifest,
+	packageName,
+	native,
+	appkey,
+	xmltree,
+	debugBase = false
+}) {
 	if (/android:extractNativeLibs\([^)]*\)=\(type 0x12\)0x0\b/.test(xmltree))
 		throw new Error('APK 禁用了解压原生库，uniapp-v8 可能启动白屏，请检查 useLegacyPackaging')
 	const zip = new AdmZip(apk)
@@ -258,9 +275,13 @@ export function verifyUniApk({ apk, badging, manifest, packageName, native, appk
 			'普通 uni-app APK 校验失败，请检查包名、版本、AppKey、启动 Activity、ABI 和资源'
 		)
 	const actual = JSON.parse(zip.readAsText(base + 'manifest.json'))
+	const control = xml(zip.readAsText('assets/data/dcloud_control.xml'))
+	for (const attr of ['debug', 'syncDebug']) {
+		if ((control.documentElement.getAttribute(attr) === 'true') !== debugBase)
+			throw new Error('APK 的 dcloud_control.xml 调试配置不匹配')
+	}
 	if (
-		controlApp(xml(zip.readAsText('assets/data/dcloud_control.xml'))).getAttribute('appid') !==
-			manifest.id ||
+		controlApp(control).getAttribute('appid') !== manifest.id ||
 		actual.id !== manifest.id ||
 		String(actual.version.code) !== String(manifest.version.code) ||
 		actual.version.name !== manifest.version.name
@@ -268,6 +289,7 @@ export function verifyUniApk({ apk, badging, manifest, packageName, native, appk
 		throw new Error('APK 中的 AppID、版本或 dcloud_control.xml 与导出资源不一致')
 	const registered = JSON.parse(zip.readAsText('assets/dcloud_uniplugins.json')).nativePlugins
 	const classes = new Set(['io.dcloud.PandoraEntry', 'io.dcloud.PandoraEntryActivity'])
+	if (debugBase) classes.add('io.dcloud.debug.WebSocketService')
 	for (const item of native.registrations) {
 		for (const plugin of item.plugins) {
 			if (

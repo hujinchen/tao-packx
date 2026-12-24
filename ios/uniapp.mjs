@@ -16,6 +16,7 @@ import { DOMParser, XMLSerializer } from '@xmldom/xmldom'
 import plist from 'plist'
 import { run } from '../platform.mjs'
 import { inspectUniAppPlugins } from '../uniapp-plugins.mjs'
+import { debugBasePath } from '../project.mjs'
 import { mergePlist, signingInfo } from '../ios.mjs'
 
 const capture = { stdio: 'pipe' }
@@ -26,7 +27,7 @@ function files(dir, name) {
 		.map((entry) => join(entry.parentPath, entry.name))
 }
 
-function controlXml(path, appid, write) {
+function controlXml(path, appid, write, debugBase) {
 	const xml = new DOMParser().parseFromString(readFileSync(path, 'utf8'), 'application/xml')
 	const app = xml.getElementsByTagName('app')[0] ?? xml.getElementsByTagName('HBuilder')[0]
 	if (!app?.hasAttribute('appid')) throw new Error('control.xml 缺少 appid')
@@ -36,9 +37,19 @@ function controlXml(path, appid, write) {
 			node.removeAttribute('debug')
 			node.removeAttribute('syncDebug')
 		}
+		if (debugBase) {
+			xml.documentElement.setAttribute('debug', 'true')
+			xml.documentElement.setAttribute('syncDebug', 'true')
+		}
 		writeFileSync(path, new XMLSerializer().serializeToString(xml))
 	} else if (app.getAttribute('appid') !== appid)
 		throw new Error('IPA 的 control.xml 与资源 AppID 不匹配')
+	else if (
+		['debug', 'syncDebug'].some(
+			(attr) => (xml.documentElement.getAttribute(attr) === 'true') !== debugBase
+		)
+	)
+		throw new Error('IPA 的 control.xml 调试配置与打包类型不符')
 }
 
 function readPlist(file) {
@@ -252,6 +263,7 @@ export function prepareUniAppIos({
 	bundle,
 	workspace,
 	allowMissingPlugins = false,
+	debugBase = false,
 	icon
 }) {
 	if (!appKey?.trim()) throw new Error('普通 uni-app iOS 打包需要 DCloud AppKey')
@@ -282,7 +294,12 @@ export function prepareUniAppIos({
 		),
 		skipped
 	}
-	const dir = join(workspace, '.local/build/ios-uniapp', bundle)
+	const dir = join(
+		workspace,
+		'.local/build',
+		debugBase ? 'ios-uniapp-base' : 'ios-uniapp',
+		bundle
+	)
 	const hello = join(dir, 'HBuilder-Hello')
 	// SDK 的 Pod 安装脚本会修改 feature.plist，避免更改用户下载的原件。
 	rmSync(dir, { recursive: true, force: true })
@@ -318,10 +335,11 @@ export function prepareUniAppIos({
 		(path) => !path.includes(sep + 'apps' + sep)
 	)
 	if (controls.length !== 1) throw new Error('HBuilder-Hello 应包含唯一的 control.xml')
-	controlXml(controls[0], exported.id, true)
-	const apps = join(dirname(controls[0]), 'apps')
-	if (basename(dirname(apps)) !== 'Pandora')
-		throw new Error('未找到 HBuilder-Hello 中的 Pandora/control.xml')
+	controlXml(controls[0], exported.id, true, debugBase)
+	const folder = dirname(controls[0])
+	const pandora = basename(folder) === 'Pandora' ? folder : join(folder, 'Pandora')
+	if (!existsSync(pandora)) throw new Error('未找到 HBuilder-Hello 中的 Pandora 目录')
+	const apps = join(pandora, 'apps')
 	rmSync(apps, { recursive: true, force: true })
 	cpSync(join(resources, 'www'), join(apps, exported.id, 'www'), { recursive: true })
 	if (icon) applyAppIcon(hello, icon)
@@ -389,15 +407,22 @@ export function prepareUniAppIos({
 		CFBundleShortVersionString: exported.version.name,
 		CFBundleVersion: String(exported.version.code)
 	})
+	if (debugBase) info.UIFileSharingEnabled = true
 	writeFileSync(plistPath, plist.build(info))
 	writeFileSync(entitlementFile, plist.build(entitlements))
-	return { dir, hello, plistPath, entitlementFile, exported, plugins, deployment }
+	return { dir, hello, plistPath, entitlementFile, exported, plugins, deployment, debugBase }
 }
 
 export function verifyUniAppIos(app, info, plan, bundle, appKey) {
 	const { exported, plugins } = plan
 	const pandora = join(app, 'Pandora')
-	controlXml(join(pandora, 'control.xml'), exported.id, false)
+	const control = join(app, 'control.xml')
+	controlXml(
+		existsSync(control) ? control : join(pandora, 'control.xml'),
+		exported.id,
+		false,
+		plan.debugBase
+	)
 	const www = join(pandora, 'apps', exported.id, 'www')
 	const manifest = JSON.parse(readFileSync(join(www, 'manifest.json'), 'utf8'))
 	if (
@@ -405,6 +430,7 @@ export function verifyUniAppIos(app, info, plan, bundle, appKey) {
 		String(info.CFBundleVersion) !== String(exported.version.code) ||
 		info.CFBundleShortVersionString !== exported.version.name ||
 		info.dcloud_appkey !== appKey.trim() ||
+		(plan.debugBase && !info.UIFileSharingEnabled) ||
 		manifest.id !== exported.id ||
 		String(manifest.version?.code) !== String(exported.version.code) ||
 		['app-service.js', 'app-config.js'].some((file) => !existsSync(join(www, file)))
@@ -455,7 +481,9 @@ export async function buildUniAppIos(options) {
 	const sign = signingInfo(
 		mobile,
 		bundle,
-		run('security', ['find-identity', '-v', '-p', 'codesigning'], capture)
+		run('security', ['find-identity', '-v', '-p', 'codesigning'], capture),
+		Date.now(),
+		options.debugBase
 	)
 	const plan = prepareUniAppIos(options)
 	const { hello, dir, exported } = plan
@@ -557,14 +585,15 @@ app_project.save
 	const app = join(payload, apps[0])
 	run('codesign', ['--verify', '--deep', '--strict', '--verbose=2', app])
 	verifyUniAppIos(app, readPlist(join(app, 'Info.plist')), plan, bundle, appKey)
-	const output = process.env.TAO_PACKX_OUTPUT || join(workspace, 'output')
-	mkdirSync(output, { recursive: true })
 	const skipped = plan.plugins.skipped
-	const file = join(
-		output,
-		[bundle, exported.version.code, sign.method].join('-') +
-			(skipped.length ? '-risk.ipa' : '.ipa')
-	)
+	const file = plan.debugBase
+		? debugBasePath(options.project, 'ios')
+		: join(
+				process.env.TAO_PACKX_OUTPUT || join(workspace, 'output'),
+				[bundle, exported.version.code, sign.method].join('-') +
+					(skipped.length ? '-risk.ipa' : '.ipa')
+			)
+	mkdirSync(dirname(file), { recursive: true })
 	copyFileSync(ipa[0], file)
 	process.send?.({ file })
 	if (skipped.length)

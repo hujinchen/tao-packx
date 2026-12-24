@@ -1,9 +1,11 @@
 import { ensureVaporSdk } from './vapor-sdk.mjs'
 import { existsSync, mkdirSync, copyFileSync, writeFileSync, cpSync } from 'node:fs'
-import { resolve, join } from 'node:path'
+import { resolve, join, dirname } from 'node:path'
 import { parseArgs } from 'node:util'
 import {
 	validatePackage,
+	verifyDebugBase,
+	debugBasePath,
 	verifyApk,
 	projectInfo,
 	projectManifest,
@@ -31,6 +33,7 @@ async function main() {
 			'package': { type: 'string' },
 			'icon': { type: 'string' },
 			'online': { type: 'boolean' },
+			'debug-base': { type: 'boolean' },
 			'sign': { type: 'boolean' },
 			'help': { type: 'boolean', short: 'h' }
 		}
@@ -46,6 +49,9 @@ async function main() {
 			'只预检普通 uni-app 插件：node packx.mjs <项目目录> --check-plugins [--platform android|ios]'
 		)
 		console.log('允许缺失第三方原生插件继续构建：--allow-missing-plugins（风险包）')
+		console.log(
+			'--debug-base 生成自定义调试基座，覆盖项目 unpackage/debug 下的同名基座，仅供真机调试'
+		)
 		if (!values.help) process.exitCode = 1
 		return
 	}
@@ -54,6 +60,8 @@ async function main() {
 	if (!existsSync(join(project, 'manifest.json'))) throw new Error('项目目录缺少 manifest.json')
 	if (!['android', 'ios'].includes(values.platform))
 		throw new Error('--platform 只支持 android 或 ios')
+	const debugBase = values['debug-base'] ?? false
+	if (debugBase) console.log('生成自定义调试基座，仅供 HBuilderX 真机运行，请勿发布')
 	const source = projectManifest(project)
 	const info = projectInfo(project, source)
 	const classic = info.projectType === 'uni-app'
@@ -112,6 +120,7 @@ async function main() {
 			project,
 			bundle: values.bundle || info.bundle,
 			profile: values.profile,
+			debugBase,
 			icon,
 			workspace
 		}
@@ -164,12 +173,19 @@ async function main() {
 	const { resources, manifest } = await exportApp(project, 'android', source, tool)
 	const signing =
 		(values.sign ? 'signed' : 'test') + (values['allow-missing-plugins'] ? '-risk' : '')
-	const build = join(local, 'build', classic ? 'android-uniapp' : '', packageName, signing)
+	const build = join(
+		local,
+		'build',
+		classic ? 'android-uniapp' : '',
+		packageName,
+		signing + (debugBase ? '-base' : '')
+	)
 	const nativeDir = join(build, 'native')
 	const uni = classic && (await import('./android-uniapp/native.mjs'))
 	const native = classic
 		? uni.prepareUniAndroid({
 				source,
+				debugBase,
 				workspace,
 				allowMissingPlugins: values['allow-missing-plugins'],
 				project,
@@ -179,7 +195,7 @@ async function main() {
 				dir: nativeDir,
 				packageName
 			})
-		: prepareNative(project, resources, manifest, nativeDir)
+		: prepareNative(project, resources, manifest, nativeDir, debugBase)
 	console.log('Android minSdk', native.minSdk, 'ABI', native.abis.join(', '))
 	console.log(
 		'原生插件',
@@ -283,6 +299,8 @@ async function main() {
 		console.warn('v1 签名未覆盖 ' + warnings.length + ' 个 META-INF 元数据条目，详见 ' + log)
 	run(zipalign, ['-c', '-P', '16', '4', apk])
 	const badging = run(aapt2, ['dump', 'badging', apk], { stdio: 'pipe' })
+	const xmltree = run(aapt, ['dump', 'xmltree', apk, 'AndroidManifest.xml'], { stdio: 'pipe' })
+	verifyDebugBase(xmltree, classic, debugBase)
 	if (classic)
 		uni.verifyUniApk({
 			apk,
@@ -291,7 +309,8 @@ async function main() {
 			packageName,
 			native,
 			appkey,
-			xmltree: run(aapt, ['dump', 'xmltree', apk, 'AndroidManifest.xml'], { stdio: 'pipe' })
+			xmltree,
+			debugBase
 		})
 	else
 		verifyApk(
@@ -301,9 +320,13 @@ async function main() {
 			packageName,
 			native
 		)
-	const output = process.env.TAO_PACKX_OUTPUT || join(workspace, 'output')
-	mkdirSync(output, { recursive: true })
-	const file = join(output, [packageName, manifest.version.code, signing].join('-') + '.apk')
+	const file = debugBase
+		? debugBasePath(project, 'android', info.projectType)
+		: join(
+				process.env.TAO_PACKX_OUTPUT || join(workspace, 'output'),
+				[packageName, manifest.version.code, signing].join('-') + '.apk'
+			)
+	mkdirSync(dirname(file), { recursive: true })
 	copyFileSync(apk, file)
 	process.send?.({ file })
 	console.log('打包完成，用时 ' + ((Date.now() - begin) / 1000).toFixed(1) + ' 秒', file)
