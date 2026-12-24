@@ -1,5 +1,6 @@
 import { app, BrowserWindow, dialog, ipcMain, shell, Menu } from 'electron'
-import { spawn } from 'node:child_process'
+import { spawn, execFile } from 'node:child_process'
+import { promisify } from 'node:util'
 import { existsSync } from 'node:fs'
 import { join, resolve, isAbsolute } from 'node:path'
 import { pathToFileURL } from 'node:url'
@@ -8,6 +9,7 @@ const engine = app.isPackaged ? join(process.resourcesPath, 'engine') : app.getA
 const platform = import(pathToFileURL(join(engine, 'platform.mjs')))
 const project = import(pathToFileURL(join(engine, 'project.mjs')))
 const ios = import(pathToFileURL(join(engine, 'ios.mjs')))
+const plugins = import(pathToFileURL(join(engine, 'uniapp-plugins.mjs')))
 const mac = process.platform === 'darwin'
 let win
 let busy = false
@@ -54,20 +56,27 @@ if (!app.requestSingleInstanceLock()) {
 }
 
 ipcMain.handle('defaults', async () => {
-	const { host, sdkVersion } = await platform
+	const { builderPath } = await platform
 	return {
 		version: app.getVersion(),
 		mac,
-		ide: process.env.HBUILDERV_PATH || host().ide,
+		ide: builderPath(),
 		home:
 			process.env.TAO_PACKX_HOME ||
 			(app.isPackaged ? join(app.getPath('userData'), 'workspace') : engine),
 		output: app.isPackaged
 			? join(app.getPath('downloads'), 'Tao PackX')
-			: join(engine, 'output'),
-		sdkVersion
+			: join(engine, 'output')
 	}
 })
+
+ipcMain.handle('sdk-download', (_, target) =>
+	shell.openExternal(
+		'https://nativesupport.dcloud.net.cn/AppDocs/download/' +
+			(target === 'ios' ? 'ios' : 'android') +
+			'.html'
+	)
+)
 
 ipcMain.handle('pick', async (_, kind, current) => {
 	const extensions = {
@@ -87,24 +96,76 @@ ipcMain.handle('pick', async (_, kind, current) => {
 	return filePaths[0]
 })
 
-ipcMain.handle('check', async (_, { home, ide, platform: target }) => {
-	const { toolchain, builder } = await platform
-	const state = { tools: toolchain(join(home, '.local')).ready }
-	try {
-		builder(ide)
-		if (target === 'ios') {
-			const { iosEnvironment } = await ios
-			state.tools = iosEnvironment(home).ready
+ipcMain.handle(
+	'check',
+	async (_, { home, ide, platform: target, projectType = 'uni-app-x', sdk }) => {
+		const { toolchain, builder } = await platform
+		const state = { tools: toolchain(join(home, '.local'), undefined, projectType).ready }
+		try {
+			const tool = builder(ide, undefined, projectType)
+			state.builder = { kind: tool.kind, version: tool.version }
+			if (projectType === 'uni-app') {
+				const { uniAppSdk, sdkDirectory } = await project
+				state.sdk = sdk || sdkDirectory(home, target, tool.version)
+				uniAppSdk(state.sdk, target, tool.version)
+				state.sdkReady = true
+			}
+			if (target === 'ios') {
+				const { iosEnvironment, checkXcode } = await ios
+				if (projectType === 'uni-app') {
+					checkXcode(true)
+					state.tools = true
+				} else state.tools = iosEnvironment(home).ready
+			}
+		} catch (error) {
+			state.error = error.message
 		}
-	} catch (error) {
-		state.error = error.message
+		return state
 	}
-	return state
-})
+)
 
 ipcMain.handle('project', async (_, dir) => {
 	if (!isAbsolute(dir) || !existsSync(join(dir, 'manifest.json'))) return null
 	return (await project).projectInfo(dir)
+})
+
+ipcMain.handle('plugins', async (_, { project, home, platform, id, action }) => {
+	if (!isAbsolute(project) || !isAbsolute(home)) throw new Error('请选择项目和工作目录')
+	const { previewUniAppPlugins, inspectUniAppPlugins, importUniAppPlugin } = await plugins
+	const options = { workspace: home, platform }
+	if (!action) return previewUniAppPlugins(project, options)
+	if (busy) throw new Error('请等待当前任务结束')
+	if (action === 'import') {
+		const { filePaths } = await dialog.showOpenDialog(win, {
+			title: '选择 ' + id + ' 已授权离线包目录（含 package.json 和 ' + platform + '/）',
+			properties: ['openDirectory']
+		})
+		if (filePaths.length) importUniAppPlugin(project, { ...options, id, folder: filePaths[0] })
+	} else if (action === 'remove') {
+		const { nativePlugins } = inspectUniAppPlugins(project, options)
+		const plugin = nativePlugins.find((item) => item.id === id && item.imported)
+		if (!plugin) throw new Error('当前项目未导入该插件')
+		const { response } = await dialog.showMessageBox(win, {
+			message: '移除 ' + id + ' 的 ' + platform + ' 离线包副本？',
+			detail: '只将工作目录中的副本移到回收站，保留原文件和项目内插件。',
+			buttons: ['取消', '移除'],
+			defaultId: 0,
+			cancelId: 0
+		})
+		if (response === 1) await shell.trashItem(plugin.root)
+	}
+})
+
+ipcMain.handle('open-hx', async (_, { ide, project: dir }) => {
+	if (busy) throw new Error('请等待当前任务结束')
+	if (!isAbsolute(dir) || !existsSync(join(dir, 'manifest.json')))
+		throw new Error('请选择项目目录')
+	const { program } = (await platform).builder(ide, undefined, 'uni-app')
+	const exec = promisify(execFile)
+	const env = { ...process.env }
+	for (const key of Object.keys(env)) if (key.startsWith('TAO_PACKX_')) delete env[key]
+	await exec(program, ['open'], { windowsHide: true, env })
+	await exec(program, ['project', 'open', '--path', dir], { windowsHide: true, env })
 })
 
 ipcMain.handle('reveal', () => {
@@ -113,18 +174,39 @@ ipcMain.handle('reveal', () => {
 
 ipcMain.handle('run', async (_, action, config) => {
 	if (busy) throw new Error('已有任务正在运行')
-	const { home, ide, project, packageName, icon, output, sign, online } = config
+	const {
+		home,
+		ide,
+		project,
+		packageName,
+		icon,
+		output,
+		sign,
+		online,
+		projectType = 'uni-app-x',
+		sdk,
+		appkey
+	} = config
 	if (!isAbsolute(home)) throw new Error('请选择工作目录')
-	const env = { ...process.env, ELECTRON_RUN_AS_NODE: '1', TAO_PACKX_HOME: home }
+	const env = {
+		...process.env,
+		HBUILDER_PATH: ide,
+		ELECTRON_RUN_AS_NODE: '1',
+		TAO_PACKX_HOME: home
+	}
 	const args = []
 	const setup = action === 'setup'
 	const target = config.platform || 'android'
 	if (!['android', 'ios'].includes(target)) throw new Error('不支持的打包平台')
 	if (target === 'ios' && !mac) throw new Error('iOS 本地打包需要 macOS 和 Xcode')
 	args.push('--platform', target)
+	if (projectType === 'uni-app') {
+		if (setup) args.push('--project-type', projectType)
+		if (sdk) args.push('--sdk', sdk)
+	}
 	if (!setup) {
 		if (!isAbsolute(project) || !isAbsolute(output)) throw new Error('请选择项目目录和输出目录')
-		env.HBUILDERV_PATH = ide
+		if (projectType === 'uni-app' && appkey) env.TAO_PACKX_APPKEY = appkey
 		env.TAO_PACKX_OUTPUT = output
 		args.push(project)
 		if (icon) args.push('--icon', resolve(project, icon))

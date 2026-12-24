@@ -1,7 +1,14 @@
 import { existsSync, readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { spawnSync } from 'node:child_process'
-import { sdkVersion, readExport } from './project.mjs'
+import {
+	hbuilderVersions,
+	sdkVersion,
+	readExport,
+	readUniAppExport,
+	projectInfo,
+	projectManifest
+} from './project.mjs'
 export { sdkVersion }
 
 export function run(program, args, options = {}) {
@@ -21,22 +28,38 @@ export function run(program, args, options = {}) {
 	return result.stdout
 }
 
-export function exportApp(project, target) {
-	const { program, args } = builder(process.env.HBUILDERV_PATH || host().ide)
+export function builderPath() {
+	return process.env.HBUILDER_PATH || process.env.HBUILDERV_PATH || host().ide
+}
+
+export function exportApp(project, target, source = projectManifest(project), tool) {
+	const { projectType } = projectInfo(project, source)
+	tool ??= builder(builderPath(), host(), projectType)
 	const env = { ...process.env, VSCODE_DEV: '' }
 	delete env.ELECTRON_RUN_AS_NODE
 	for (const key of Object.keys(env)) if (key.startsWith('TAO_PACKX_')) delete env[key]
-	if (!host().mac) env.ELECTRON_RUN_AS_NODE = '1'
+	if (tool.kind === 'HBuilder V' && !host().mac) env.ELECTRON_RUN_AS_NODE = '1'
 	process.send?.({ step: 1 })
-	console.log('[1/3] HBuilder V 本地导出', project)
-	run(program, [...args, 'project', 'open', '--path', project], { env })
+	console.log('[1/3]', tool.kind, '本地导出', project)
+	if (tool.kind === 'HBuilderX') run(tool.program, ['open'], { env })
+	run(tool.program, [...tool.args, 'project', 'open', '--path', project], { env })
 	const start = Date.now()
 	run(
-		program,
-		[...args, 'publish', 'app-' + target, '--type', 'appResource', '--project', project],
+		tool.program,
+		[
+			...tool.args,
+			'publish',
+			projectType === 'uni-app-x' ? 'app-' + target : 'app',
+			'--type',
+			'appResource',
+			'--project',
+			project
+		],
 		{ env }
 	)
-	return readExport(project, start, target)
+	return projectType === 'uni-app-x'
+		? readExport(project, start, target, source)
+		: readUniAppExport(project, start, source, tool.version)
 }
 
 export function host(platform = process.platform, arch = process.arch) {
@@ -51,21 +74,54 @@ export function host(platform = process.platform, arch = process.arch) {
 	}
 }
 
-export function builder(ide, { mac } = host()) {
+export function builder(ide, { mac } = host(), projectType) {
 	const app = join(ide, mac ? 'Contents/Resources/app' : 'resources/app')
 	const product = join(app, 'product.json')
-	if (!existsSync(product)) throw new Error('请选择 HBuilder V 安装目录或 .app 应用')
-	const { hbuilderxVersion, nameShort } = JSON.parse(readFileSync(product, 'utf8'))
-	if (hbuilderxVersion !== sdkVersion)
-		throw new Error('需要 HBuilder V ' + sdkVersion + '，当前版本为 ' + hbuilderxVersion)
-	const program = mac ? join(app, 'bin/cli') : join(ide, nameShort + '.exe')
-	if (!existsSync(program)) throw new Error('未找到 HBuilder V 启动程序 ' + program)
-	return { program, args: mac ? [] : [join(app, 'out/cli.js'), 'cli'] }
+	if (existsSync(product)) {
+		if (projectType === 'uni-app')
+			throw new Error('普通 uni-app 请使用 HBuilderX，当前选择的是 HBuilder V')
+		const { hbuilderxVersion, nameShort } = JSON.parse(readFileSync(product, 'utf8'))
+		if (hbuilderxVersion !== sdkVersion)
+			throw new Error('需要 HBuilder V ' + sdkVersion + '，当前版本为 ' + hbuilderxVersion)
+		return checkedBuilder({
+			kind: 'HBuilder V',
+			version: hbuilderxVersion,
+			program: mac ? join(app, 'bin/cli') : join(ide, nameShort + '.exe'),
+			args: mac ? [] : [join(app, 'out/cli.js'), 'cli']
+		})
+	}
+	const about = [
+		join(ide, 'plugins/about/package.json'),
+		join(ide, 'Contents/HBuilderX/plugins/about/package.json'),
+		join(ide, 'Contents/MacOS/plugins/about/package.json'),
+		join(ide, 'Contents/Resources/plugins/about/package.json')
+	].find(existsSync)
+	if (!about) throw new Error('请选择 HBuilder V 或 HBuilderX 安装目录或 .app 应用')
+	const { version } = JSON.parse(readFileSync(about, 'utf8'))
+	if (projectType === 'uni-app-x' && version !== sdkVersion)
+		throw new Error('Vapor SDK 需要 HBuilderX ' + sdkVersion + '，当前版本为 ' + version)
+	const program = mac ? join(ide, 'Contents/MacOS/cli') : join(ide, 'cli.exe')
+	return checkedBuilder({ kind: 'HBuilderX', version, program, args: [] })
 }
 
-export function toolchain(local, { mac, exe, jdk } = host()) {
+function checkedBuilder(tool) {
+	if (!hbuilderVersions.includes(tool.version))
+		throw new Error(
+			'当前 HBuilder 版本暂不支持：' +
+				tool.version +
+				'，请安装 ' +
+				hbuilderVersions.join(' 或 ')
+		)
+	if (!existsSync(tool.program))
+		throw new Error('未找到 ' + tool.kind + ' CLI 启动程序 ' + tool.program)
+	return tool
+}
+
+export function toolchain(local, { mac, exe, jdk } = host(), projectType = 'uni-app-x') {
+	const classic = projectType === 'uni-app'
+	const gradleVersion = classic ? '8.14.3' : '9.2.1'
 	const javaHome = join(local, jdk)
-	const gradle = join(local, 'gradle-9.2.1/lib')
+	const gradle = join(local, 'gradle-' + gradleVersion + '/lib')
 	const tools = join(local, 'android-sdk/build-tools/36.0.0')
 	const java = join(javaHome, 'bin/java' + exe)
 	const aapt = join(tools, 'aapt' + exe)
@@ -79,9 +135,9 @@ export function toolchain(local, { mac, exe, jdk } = host()) {
 		join(javaHome, mac ? 'lib/server/libjvm.dylib' : 'bin/server/jvm.dll')
 	]
 	const gradleFiles = [
-		join(gradle, 'gradle-gradle-cli-main-9.2.1.jar'),
-		join(gradle, 'gradle-gradle-cli-9.2.1.jar'),
-		join(gradle, 'agents/gradle-instrumentation-agent-9.2.1.jar')
+		join(gradle, 'gradle-gradle-cli-main-' + gradleVersion + '.jar'),
+		join(gradle, 'gradle-gradle-cli-' + gradleVersion + '.jar'),
+		join(gradle, 'agents/gradle-instrumentation-agent-' + gradleVersion + '.jar')
 	]
 	const required = [
 		...jdkFiles,
@@ -91,10 +147,14 @@ export function toolchain(local, { mac, exe, jdk } = host()) {
 		zipalign,
 		join(tools, 'lib/apksigner.jar'),
 		join(local, 'android-sdk/platforms/android-36/android.jar'),
-		join(local, 'android-sdk/platform-tools/adb' + exe),
-		join(local, 'Android-uni-app-x-vapor-SDK@101542-5.38/SDK/libs/app-runtime-release.aar')
+		join(local, 'android-sdk/platform-tools/adb' + exe)
 	]
+	if (!classic)
+		required.push(
+			join(local, 'Android-uni-app-x-vapor-SDK@101542-5.38/SDK/libs/app-runtime-release.aar')
+		)
 	return {
+		gradleVersion,
 		jdkFiles,
 		gradleFiles,
 		javaHome,

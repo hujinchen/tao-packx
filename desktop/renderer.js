@@ -1,7 +1,12 @@
 const api = window.taoPackX
 const $ = (id) => document.getElementById(id)
 const defaults = await api.defaults()
-const saved = JSON.parse(localStorage.getItem('preferences') || '{}')
+let saved
+try {
+	saved = JSON.parse(localStorage.getItem('preferences') || '{}')
+} catch {
+	saved = {}
+}
 const names = [
 	'project',
 	'platform',
@@ -15,9 +20,11 @@ const names = [
 	'alias',
 	'store'
 ]
+const sdks = saved.sdks || {}
 const steps = [...document.querySelectorAll('li')]
 let state,
-	running = false
+	running = false,
+	projectData
 for (const name of names) $(name).value = saved[name] ?? defaults[name] ?? ''
 $('platform').value = saved.platform === 'ios' && defaults.mac ? 'ios' : 'android'
 $('platform').querySelector('[value="ios"]').disabled = !defaults.mac
@@ -33,11 +40,17 @@ function updatePlatform() {
 	$('revealLabel').textContent = ios ? '查看 IPA' : '查看 APK'
 	steps[1].textContent = ios ? '构建并签名 IPA' : '构建 Release APK'
 	$('environmentHint').textContent = ios
-		? '需安装完整 Xcode 并完成首次启动配置。工具会下载匹配的 iOS Vapor SDK 到工作目录的 .local 下。'
-		: '工具链、缓存和测试密钥保存在工作目录的 .local 下，首次使用可保留默认目录。'
+		? projectData?.projectType === 'uni-app'
+			? '需使用匹配 HBuilderX 的 DCloud iOS 离线 SDK，并安装 Xcode 与 CocoaPods。'
+			: '需安装 Xcode 并签名。Vapor SDK 由 Tao PackX 准备。'
+		: projectData?.projectType === 'uni-app'
+			? 'Android Studio 可选。需准备匹配 HBuilderX 的 DCloud Android 离线 SDK。'
+			: '工具链、缓存和测试密钥保存在工作目录的 .local 下。'
+	updateClassicFields()
 	$('reveal').hidden = true
 }
 $('platform').onchange = async () => {
+	$('appkey').value = ''
 	updatePlatform()
 	localStorage.setItem('preferences', JSON.stringify(config()))
 	log((await check()) + '\n')
@@ -45,7 +58,14 @@ $('platform').onchange = async () => {
 updatePlatform()
 function config() {
 	const values = Object.fromEntries(names.map((name) => [name, $(name).value.trim()]))
-	return { ...values, home, ide, online: $('online').checked }
+	return {
+		...values,
+		home,
+		ide,
+		online: $('online').checked,
+		projectType: projectData?.projectType || 'uni-app-x',
+		sdks
+	}
 }
 function log(text) {
 	const area = $('log')
@@ -58,44 +78,186 @@ function status(message, type = '') {
 	$('message').textContent = message
 	$('status').className = type
 }
+
+function renderPlugins(report) {
+	const list = $('pluginList')
+	list.replaceChildren()
+	$('pluginPlatform').textContent = $('platform').value === 'ios' ? 'iOS' : 'Android'
+	const summary = []
+	if (report.blocked) summary.push(report.blocked + ' 项阻断')
+	if (report.warnings) summary.push(report.warnings + ' 项提醒')
+	$('pluginSummary').textContent = '插件预检 · ' + (summary.join('，') || '未发现阻断项')
+	$('pluginCheck').className = summary.length ? 'attention' : ''
+	function row(title, description, level = '') {
+		const item = document.createElement('div')
+		item.className = 'pluginItem ' + level
+		const name = document.createElement('b')
+		name.textContent = title
+		const detail = document.createElement('p')
+		detail.textContent = description
+		item.append(name, detail)
+		list.append(item)
+		return item
+	}
+	if (report.error) {
+		row('无法完成预检', report.error, 'blocked')
+		return
+	}
+	for (const plugin of report.plugins) {
+		const origin = plugin.imported ? '已导入工作目录' : '使用项目内插件'
+		const item = row(
+			plugin.id + (plugin.cloud ? ' · 云端插件' : ''),
+			plugin.issue || origin + '，已找到原生库和注册配置。',
+			plugin.issue ? 'blocked' : ''
+		)
+		const button = document.createElement('button')
+		button.textContent = plugin.imported ? '移除副本' : '导入离线包'
+		button.onclick = () => managePlugin(plugin.imported ? 'remove' : 'import', plugin.id)
+		item.append(button)
+	}
+	for (const { id, encrypted } of report.uts)
+		row(
+			id + (encrypted ? ' · 加密 UTS' : ' · UTS'),
+			encrypted
+				? '若参与构建，请将授权源码版放入 uni_modules/' +
+						id +
+						'/ 后重新导出，或使用云打包。'
+				: '构建时按 HBuilderX 本次导出检查原生入口。',
+			encrypted ? 'warning' : ''
+		)
+	row('声明的官方模块', report.modules.join('、') || '无')
+}
+
+async function managePlugin(action, id) {
+	$('pluginFeedback').textContent = ''
+	try {
+		if (action)
+			await api.plugins({
+				project: $('project').value.trim(),
+				home,
+				platform: $('platform').value,
+				action,
+				id
+			})
+		await check()
+	} catch (error) {
+		$('pluginFeedback').textContent = error.message.replace(/^.*?Error: /, '')
+	}
+}
+$('pluginCheck').onclick = () => {
+	$('pluginFeedback').textContent = ''
+	$('pluginDialog').showModal()
+	managePlugin()
+}
+$('refreshPlugins').onclick = () => managePlugin()
+$('closePlugins').onclick = () => $('pluginDialog').close()
+$('openHx').onclick = async () => {
+	$('openHx').disabled = true
+	$('pluginFeedback').textContent = '正在打开 HBuilderX…'
+	try {
+		await api.openHx({ ide, project: $('project').value.trim() })
+		$('pluginFeedback').textContent = '已请求打开项目，请在 HBuilderX 的「发行」菜单中继续。'
+	} catch (error) {
+		$('pluginFeedback').textContent =
+			error.message.replace(/^.*?Error: /, '') + '。请在环境设置中选择 HBuilderX。'
+	} finally {
+		$('openHx').disabled = false
+	}
+}
+
+let checkId = 0
 async function check() {
+	const request = ++checkId
+	$('start').disabled = true
 	const ios = $('platform').value === 'ios'
-	state = await api.check({ home, ide, platform: $('platform').value })
-	const ready = !state.error && state.tools
+	const values = config()
+	const classic = values.projectType === 'uni-app'
+	const options = {
+		home,
+		ide,
+		platform: values.platform,
+		projectType: values.projectType,
+		sdk: sdks[values.platform]
+	}
+	const [environment, report] = await Promise.all([
+		api.check(options),
+		classic &&
+			api
+				.plugins({ project: values.project, home, platform: values.platform })
+				.catch((e) => ({ error: e.message.replace(/^.*?Error: /, ''), blocked: 1 }))
+	])
+	if (request !== checkId) return ''
+	if (classic) renderPlugins(report)
+	const missingSdk = classic && !!environment.builder && !environment.sdkReady
+	state = { ...environment, missingSdk, blocked: report?.blocked }
+	if (classic) {
+		$('sdkHint').textContent = !state.sdkReady
+			? state.error
+			: '已匹配 HBuilderX ' + state.builder.version
+		$('sdk').value = state.sdk || sdks[values.platform] || ''
+	}
+	const ready = !state.error && state.tools && !missingSdk
 	$('health').className = ready ? 'ready' : 'missing'
 	$('health').textContent = ready ? '环境就绪' : '环境待配置'
-	$('start').querySelector('span').textContent = state.error
-		? ios
-			? '配置 iOS 环境'
-			: '配置 HBuilder V'
-		: !state.tools
-			? '安装工具链'
-			: '开始打包'
-	$('start').type = ready ? 'submit' : 'button'
-	$('builderVersion').textContent = state.error
-		? '需要版本 ' + defaults.sdkVersion + '。' + state.error
-		: '已匹配版本 ' + defaults.sdkVersion
-	$('start').disabled = false
+	$('start').querySelector('span').textContent = state.blocked
+		? '处理插件问题'
+		: missingSdk
+			? '选择离线 SDK'
+			: state.error
+				? ios
+					? '配置 iOS 环境'
+					: '配置开发工具'
+				: !state.tools
+					? '安装工具链'
+					: '开始打包'
+	$('start').type = ready && !state.blocked ? 'submit' : 'button'
+	$('builderVersion').textContent = state.builder
+		? state.builder.kind +
+			' ' +
+			state.builder.version +
+			(state.error && !missingSdk ? ' · ' + state.error : '')
+		: state.error
+	$('start').disabled = running
+	if (state.blocked) return report.error || '插件预检未通过，请打开「管理插件」查看缺少的离线包。'
 	return (
 		state.error ||
 		(!state.tools
 			? ios
-				? '首次使用需下载 iOS Vapor SDK，约 742 MB。'
+				? classic
+					? '普通 uni-app 需准备 HBuilderX、iOS 离线 SDK、Xcode 和 CocoaPods。'
+					: '首次使用需下载 iOS Vapor SDK，约 742 MB。'
 				: '首次使用需联网安装 JDK、Gradle 和 Android SDK，约 900 MB。'
-			: '环境就绪，等待开始打包。')
+			: missingSdk
+				? '请从 DCloud 官方下载页下载并解压匹配的离线 SDK，再选择解压目录。'
+				: '环境就绪，等待开始打包。')
 	)
 }
 async function readProject(changed) {
 	const path = $('project').value.trim()
-	const data = await api.project(path)
+	let error
+	const data = await api.project(path).catch((e) => {
+		error = e.message.replace(/^.*?Error: /, '')
+	})
 	if ($('project').value.trim() !== path) return
+	projectData = data
 	$('metadata').textContent = data ? [data.name, data.version].filter(Boolean).join(' · ') : ''
-	$('project').setCustomValidity(path && !data ? '请选择包含 manifest.json 的项目目录' : '')
+	$('projectType').textContent = data
+		? data.projectType === 'uni-app'
+			? '项目类型：普通 uni-app（使用 HBuilderX + DCloud 离线 SDK）'
+			: '项目类型：uni-app x Vapor（使用 HBuilder V 或 HBuilderX）'
+		: ''
+	updatePlatform()
+	$('project').setCustomValidity(
+		error || (path && !data ? '请选择包含 manifest.json 的项目目录' : '')
+	)
 	if (changed) {
 		$('packageName').value = data?.packageName || ''
 		$('bundle').value = data?.bundle || ''
 		$('icon').value = data?.tao ? 'static/image/tao-logo.png' : ''
+		$('appkey').value = ''
 	}
+	const hint = await check()
+	log((error || hint) + '\n')
 }
 $('project').oninput = () => $('project').setCustomValidity('')
 $('project').onchange = () => readProject(true)
@@ -109,10 +271,24 @@ for (const picker of document.querySelectorAll('.picker')) {
 		const selected = await api.pick(field.id, field.value)
 		if (!selected || selected === field.value) return
 		field.value = selected
+		if (field.id === 'sdk') await field.onchange()
 		if (field.id === 'project') await readProject(true)
 		if (field.id === 'home') field.oninput()
 	}
 	picker.append(button)
+}
+function updateClassicFields() {
+	const classic = projectData?.projectType === 'uni-app'
+	$('classicFields').hidden = $('classicFields').disabled = !classic
+	if (!classic) $('appkey').value = ''
+	$('sdk').value = sdks[$('platform').value] || ''
+}
+$('downloadSdk').onclick = () => api.downloadSdk($('platform').value)
+$('sdk').onchange = async () => {
+	sdks[$('platform').value] = $('sdk').value.trim()
+	if (projectData?.projectType !== 'uni-app') return
+	localStorage.setItem('preferences', JSON.stringify(config()))
+	log((await check()) + '\n')
 }
 $('preferences').onclick = () => {
 	$('home').value = home
@@ -147,15 +323,17 @@ $('form').onchange = (event) => {
 $('sign').onchange = () =>
 	requestAnimationFrame(() => ($('fields').scrollTop = $('fields').scrollHeight))
 $('start').onclick = (event) => {
-	if (state.error || !state.tools) {
+	if (state.blocked || state.error || !state.tools || state.missingSdk) {
 		event.preventDefault()
-		if (state.error) $('preferences').click()
+		if (state.blocked) $('pluginCheck').click()
+		else if (state.missingSdk) $('sdk').nextElementSibling.click()
+		else if (state.error) $('preferences').click()
 		else run('setup')
 	}
 }
 $('form').onsubmit = (event) => {
 	event.preventDefault()
-	run('build')
+	if ($('start').type === 'submit' && !$('start').disabled) run('build')
 }
 $('reveal').onclick = () => api.reveal()
 $('clearLog').onclick = () => ($('log').textContent = '')
@@ -179,6 +357,13 @@ async function run(action) {
 	const setup = action === 'setup'
 	const values = config()
 	localStorage.setItem('preferences', JSON.stringify(values))
+	if (values.projectType === 'uni-app') {
+		values.sdk = sdks[values.platform]
+		if (!setup) {
+			values.appkey = $('appkey').value.trim()
+			$('appkey').value = ''
+		}
+	}
 	if (!setup && values.platform === 'android' && $('sign').checked) {
 		Object.assign(values, {
 			sign: true,
@@ -229,4 +414,3 @@ async function run(action) {
 	}
 }
 await readProject(false)
-log('› ' + (await check()) + '\n')

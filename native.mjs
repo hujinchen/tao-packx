@@ -16,14 +16,14 @@ import { resolveModules } from './modules.mjs'
 const android = 'http://schemas.android.com/apk/res/android'
 const tools = 'http://schemas.android.com/tools'
 const phone = 'android.permission.READ_PHONE_STATE'
-const files = (dir) =>
+export const files = (dir) =>
 	existsSync(dir)
 		? readdirSync(dir, { recursive: true, withFileTypes: true })
 				.filter((f) => f.isFile())
 				.map((f) => join(f.parentPath, f.name))
 		: []
 
-function readConfig(path) {
+export function readConfig(path) {
 	if (!existsSync(path)) return {}
 	const errors = []
 	const data = parse(readFileSync(path, 'utf8').replace(/^\uFEFF/, ''), errors, {
@@ -35,7 +35,7 @@ function readConfig(path) {
 }
 
 // 只解析依赖声明，绝不将 config.json 中的源码拼进 Gradle 脚本。
-function coordinate(entry, id) {
+export function coordinate(entry, id) {
 	const value =
 		typeof entry === 'string'
 			? entry
@@ -62,6 +62,45 @@ function declaresPhone(doc) {
 			e.getAttributeNS(android, 'name') === phone &&
 			e.getAttributeNS(tools, 'node') !== 'remove'
 	)
+}
+
+export function manifestPermissions(main) {
+	const app = main.getElementsByTagName('application')[0]
+	const permissionNames = new Set()
+	function permissions(list = []) {
+		for (const item of list) {
+			const value = item.trim()
+			const tag = value.startsWith('<')
+				? xml(
+						'<manifest xmlns:android="' +
+							android +
+							'" xmlns:tools="' +
+							tools +
+							'">' +
+							value +
+							'</manifest>',
+						'permissions'
+					).documentElement.firstChild
+				: main.createElement('uses-permission')
+			if (!value.startsWith('<')) tag.setAttributeNS(android, 'android:name', value)
+			const name = tag.getAttributeNS(android, 'name')
+			if (
+				!name ||
+				![
+					'uses-permission',
+					'uses-permission-sdk-23',
+					'uses-feature',
+					'permission'
+				].includes(tag.tagName)
+			)
+				throw new Error('无效的 Android 权限声明 ' + item)
+			const key = tag.tagName + ':' + name
+			if (!permissionNames.has(key))
+				main.documentElement.insertBefore(main.importNode(tag, true), app)
+			permissionNames.add(key)
+		}
+	}
+	return permissions
 }
 
 export function prepareNative(project, resources, manifest, dir) {
@@ -138,40 +177,7 @@ export function prepareNative(project, resources, manifest, dir) {
 		tag.setAttributeNS(android, 'android:value', value)
 		app.appendChild(tag)
 	}
-	const permissionNames = new Set()
-	function permissions(list = []) {
-		for (const item of list) {
-			const value = item.trim()
-			const tag = value.startsWith('<')
-				? xml(
-						'<manifest xmlns:android="' +
-							android +
-							'" xmlns:tools="' +
-							tools +
-							'">' +
-							value +
-							'</manifest>',
-						'permissions'
-					).documentElement.firstChild
-				: main.createElement('uses-permission')
-			if (!value.startsWith('<')) tag.setAttributeNS(android, 'android:name', value)
-			const name = tag.getAttributeNS(android, 'name')
-			if (
-				!name ||
-				![
-					'uses-permission',
-					'uses-permission-sdk-23',
-					'uses-feature',
-					'permission'
-				].includes(tag.tagName)
-			)
-				throw new Error('无效的 Android 权限声明 ' + item)
-			const key = tag.tagName + ':' + name
-			if (!permissionNames.has(key))
-				main.documentElement.insertBefore(main.importNode(tag, true), app)
-			permissionNames.add(key)
-		}
-	}
+	const permissions = manifestPermissions(main)
 	permissions(config.permissions)
 	let phoneState = false
 	const serializer = new XMLSerializer()

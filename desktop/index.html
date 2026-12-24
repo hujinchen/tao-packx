@@ -40,7 +40,7 @@
 		<header>
 			<img src="logo.svg" alt="" />
 			<b>Tao PackX</b>
-			<span class="tagline">uni-app x 本地打包</span>
+			<span class="tagline">uni-app / uni-app x 本地打包</span>
 			<button id="preferences">
 				<span id="health">正在检测环境</span>
 				<svg><use href="#settings" /></svg>
@@ -63,8 +63,35 @@
 							<small id="metadata"></small>
 						</label>
 						<div class="picker">
-							<input id="project" placeholder="选择 uni-app x 项目目录" required />
+							<input
+								id="project"
+								placeholder="选择 uni-app 或 uni-app x 项目目录"
+								required
+							/>
 						</div>
+						<p id="projectType" class="hint"></p>
+						<fieldset id="classicFields" hidden disabled>
+							<button id="pluginCheck" type="button">
+								<span id="pluginSummary" role="status">正在检查原生插件…</span>
+								<span>管理插件 ›</span>
+							</button>
+							<div class="sdk-label">
+								<label for="sdk">普通 uni-app 离线 SDK</label>
+								<button type="button" id="downloadSdk">官网下载</button>
+							</div>
+							<div class="picker">
+								<input id="sdk" placeholder="选择与 HBuilderX 完全匹配的解压目录" />
+							</div>
+							<label for="appkey">DCloud AppKey</label>
+							<input
+								id="appkey"
+								required
+								type="password"
+								autocomplete="off"
+								placeholder="仅本次打包使用，不会保存"
+							/>
+							<p id="sdkHint" class="hint"></p>
+						</fieldset>
 						<fieldset id="androidPackage">
 							<label for="packageName">Android 包名</label>
 							<input
@@ -204,13 +231,34 @@
 				</section>
 			</div>
 		</main>
+		<dialog id="pluginDialog" aria-labelledby="pluginTitle">
+			<h2 id="pluginTitle">
+				原生插件管理
+				<small id="pluginPlatform"></small>
+				<button id="refreshPlugins">重新检测</button>
+			</h2>
+			<p>仅导入已获授权的离线包。副本保存在工作目录，仅供当前项目、AppID 和平台使用。</p>
+			<div id="pluginList"></div>
+			<div class="cloud">
+				<b>需要云打包？</b>
+				<p>
+					在 HBuilderX 中选中项目，点击「发行 → 原生
+					App-云打包」，核对账号和插件授权后自行提交。Tao PackX 只打开项目，不会上传。
+				</p>
+			</div>
+			<p id="pluginFeedback" role="status"></p>
+			<div class="buttons">
+				<button id="openHx">用 HBuilderX 打开项目</button>
+				<button id="closePlugins" class="primary">完成</button>
+			</div>
+		</dialog>
 		<dialog id="environment">
 			<h2>
 				环境设置
 				<small id="version"></small>
 			</h2>
 			<form id="options">
-				<label for="ide">HBuilder V</label>
+				<label for="ide">HBuilder V / HBuilderX</label>
 				<div class="picker"><input id="ide" required /></div>
 				<p id="builderVersion"></p>
 				<label for="home">工作目录</label>

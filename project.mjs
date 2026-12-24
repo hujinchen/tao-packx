@@ -1,19 +1,37 @@
 import { existsSync, readFileSync, readdirSync, statSync } from 'node:fs'
-import { join } from 'node:path'
+import { basename, dirname, join, resolve } from 'node:path'
 import { parse } from 'jsonc-parser'
 
 export const sdkVersion = '5.38.2026112503-alpha'
+export const hbuilderVersions = [sdkVersion, '5.39.2026120809']
 
-export function projectInfo(dir) {
-	const data = parse(readFileSync(join(dir, 'manifest.json'), 'utf8'))
-	const android = data?.['app-android']?.distribute
-	const ios = data?.['app-ios']?.distribute
+export function projectManifest(dir) {
+	const errors = []
+	const data = parse(
+		readFileSync(join(dir, 'manifest.json'), 'utf8').replace(/^\uFEFF/, ''),
+		errors,
+		{
+			allowTrailingComma: true
+		}
+	)
+	if (!data || errors.length) throw new Error('请检查项目 manifest.json 格式')
+	return data
+}
+
+export function projectInfo(dir, data = projectManifest(dir)) {
+	const uniAppX =
+		!!(data['uni-app-x'] || (!data['app-plus'] && (data['app-android'] || data['app-ios']))) ||
+		existsSync(join(dir, 'App.uvue'))
+	const legacy = data['app-plus']?.distribute
+	const android = uniAppX ? data['app-android']?.distribute : legacy?.android
+	const ios = uniAppX ? data['app-ios']?.distribute : legacy?.ios
 	const tao =
 		data?.appid === '__UNI__A944F1E' && existsSync(join(dir, 'static/image/tao-logo.png'))
 	const id = data?.appid?.replace(/[^a-zA-Z0-9_]/g, '_').toLowerCase()
 	return {
 		name: data?.name,
 		version: data?.versionName,
+		projectType: uniAppX ? 'uni-app-x' : 'uni-app',
 		packageName:
 			android?.packagename ||
 			android?.packageName ||
@@ -29,10 +47,24 @@ export function validatePackage(name) {
 	}
 }
 
-export function readExport(project, start, platform = 'android') {
+function checkVersion(source, exported) {
+	if (
+		(source.versionCode != null &&
+			String(source.versionCode) !== String(exported.version?.code)) ||
+		(source.versionName && source.versionName !== exported.version?.name)
+	)
+		throw new Error('导出资源版本号与源项目不一致，请重新导出')
+}
+
+export function readExport(
+	project,
+	start,
+	platform = 'android',
+	source = projectManifest(project)
+) {
 	const label = platform === 'ios' ? 'iOS' : 'Android'
 	const dir = join(project, 'unpackage/resources/app-' + platform)
-	if (!existsSync(dir)) throw new Error('HBuilder V 没有导出 ' + label + ' 资源')
+	if (!existsSync(dir)) throw new Error('开发工具没有导出 ' + label + ' 资源')
 	const candidates = readdirSync(dir).filter((name) => {
 		const file = join(dir, name, 'www/manifest.json')
 		return existsSync(file) && statSync(file).mtimeMs >= start
@@ -41,8 +73,9 @@ export function readExport(project, start, platform = 'android') {
 	const resources = join(dir, candidates[0])
 	const www = join(resources, 'www')
 	const m = JSON.parse(readFileSync(join(www, 'manifest.json'), 'utf8'))
-	if (m.id !== candidates[0] || !/^[\w.-]+$/.test(m.id))
-		throw new Error('导出的 AppID 与资源目录不一致')
+	if (m.id !== candidates[0] || m.id !== source.appid || !/^[\w.-]+$/.test(m.id))
+		throw new Error('导出的 AppID 与源项目或资源目录不一致')
+	checkVersion(source, m)
 	const x = m['uni-app-x']
 	if (
 		!x?.vapor ||
@@ -52,6 +85,88 @@ export function readExport(project, start, platform = 'android') {
 	)
 		throw new Error('当前模板仅支持 uni-app x 5.38 ' + label + ' Vapor 字节码项目')
 	return { resources, manifest: m }
+}
+
+export function readUniAppExport(project, start, sourceManifest, version = sdkVersion) {
+	const id = sourceManifest?.appid
+	if (!/^[\w-][\w.-]*$/.test(id ?? ''))
+		throw new Error('普通 uni-app manifest.json 缺少有效 AppID')
+	const resourcesRoot = join(project, 'unpackage/resources')
+	if (!existsSync(resourcesRoot)) throw new Error('HBuilderX 没有导出普通 uni-app 发行资源')
+	const resources = join(resourcesRoot, id)
+	const www = join(resources, 'www')
+	const file = join(www, 'manifest.json')
+	if (!existsSync(file) || statSync(file).mtimeMs < start)
+		throw new Error('未找到本次普通 uni-app 发行资源，已停止，避免使用旧包。')
+	const manifest = JSON.parse(readFileSync(file, 'utf8'))
+	if (
+		manifest.id !== id ||
+		!existsSync(join(www, 'app-service.js')) ||
+		!existsSync(join(www, 'app-config.js'))
+	)
+		throw new Error('普通 uni-app 导出资源与项目 AppID 不一致或缺少运行入口')
+	checkVersion(sourceManifest, manifest)
+	if (manifest['uni-app-x']) throw new Error('导出的资源类型为 uni-app x，请检查所选项目')
+	const compiler = manifest.plus?.['uni-app']?.compilerVersion
+	if (compiler !== version.split('.').slice(0, 2).join('.'))
+		throw new Error(
+			'普通 uni-app 导出资源的编译器版本 ' +
+				(compiler || '未知') +
+				' 与 HBuilderX ' +
+				version +
+				' 不匹配'
+		)
+	return { resources, manifest }
+}
+
+export function sdkDirectory(workspace, target, version) {
+	return resolve(
+		workspace,
+		'.local/uniapp-sdk',
+		target,
+		version,
+		...(target === 'ios' ? ['SDK'] : [])
+	)
+}
+
+export function uniAppSdk(path, target, version) {
+	if (!path) throw new Error('请选择普通 uni-app ' + target + ' 离线 SDK 解压目录（--sdk）')
+	const root = resolve(path)
+	const files =
+		target === 'ios'
+			? ['SDK', 'HBuilder-Hello/Podfile', 'uniapp.podspec']
+			: [
+					'SDK/libs/lib.5plus.base-release.aar',
+					'SDK/libs/uniapp-v8-release.aar',
+					'SDK/assets/data/dcloud_control.xml',
+					'SDK/assets/data/dcloud_properties.xml'
+				]
+	const missing = files.filter((name) => !existsSync(join(root, name)))
+	if (missing.length)
+		throw new Error(
+			'普通 uni-app ' +
+				target +
+				' 离线 SDK 缺少 ' +
+				missing.join('、') +
+				'，请选择完整解压目录（--sdk）或解压到 ' +
+				root
+		)
+	const readme = readdirSync(root).find((name) => /^readme\.(txt|md)$/i.test(name))
+	const metadata = readme ? readFileSync(join(root, readme), 'utf8') : ''
+	const build = /\d+\.\d+\.\d{10}(?:-alpha)?/i
+	const archive = basename(root).match(/^Android-SDK@(\d+\.\d+)\.\d+_(\d{8})$/i)
+	const detected =
+		metadata.match(build)?.[0] ??
+		basename(root).match(build)?.[0] ??
+		basename(dirname(root)).match(build)?.[0] ??
+		(archive && hbuilderVersions.find((v) => v.startsWith(archive[1] + '.' + archive[2])))
+	if (!detected)
+		throw new Error(
+			'无法识别离线 SDK 版本，请保留官方 Readme，或在解压目录名中标注完整版本号 ' + version
+		)
+	if (detected.toLowerCase() !== version)
+		throw new Error('离线 SDK ' + detected + ' 与 HBuilderX ' + version + ' 不匹配')
+	return root
 }
 
 export function verifyApk(badging, entries, manifest, packageName, native = {}) {

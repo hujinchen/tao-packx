@@ -2,7 +2,7 @@
 	"name": "tao-packx",
 	"version": "1.1.0",
 	"productName": "Tao PackX",
-	"description": "uni-app x Android / iOS 本地打包工具",
+	"description": "uni-app / uni-app x Android / iOS 本地打包工具",
 	"author": "Tao PackX",
 	"main": "desktop/main.mjs",
 	"private": true,

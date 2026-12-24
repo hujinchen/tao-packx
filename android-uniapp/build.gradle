@@ -1,0 +1,12 @@
+buildscript {
+    repositories {
+        google()
+        mavenCentral()
+    }
+    dependencies {
+        classpath 'com.android.tools.build:gradle:8.12.0'
+        if (gradle.ext.nativePlan.uts) classpath 'org.jetbrains.kotlin:kotlin-gradle-plugin:2.2.0'
+    }
+}
+
+if (gradle.gradleVersion != '8.14.3') throw new GradleException('普通 uni-app 需要 Gradle 8.14.3')

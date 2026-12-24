@@ -552,3 +552,88 @@ dialog p {
 		font-size: 13px;
 	}
 }
+
+.sdk-label {
+	display: flex;
+	align-items: baseline;
+	justify-content: space-between;
+}
+#downloadSdk {
+	color: #245ac1;
+	font-size: 12px;
+	padding: 3px 6px;
+}
+#sdkHint {
+	overflow-wrap: anywhere;
+}
+#pluginCheck {
+	width: 100%;
+	justify-content: space-between;
+	margin-top: 10px;
+	padding: 9px 12px;
+	font-size: 13px;
+	background: #f3f6fa;
+	color: #245ac1;
+}
+#pluginSummary {
+	color: #475569;
+}
+#pluginCheck.attention {
+	background: #fff6e9;
+}
+.attention #pluginSummary,
+.pluginItem.warning b {
+	color: #99530c;
+}
+#pluginDialog {
+	width: 560px;
+	max-height: 90vh;
+	overflow: auto;
+}
+#refreshPlugins,
+.pluginItem button {
+	margin-left: auto;
+	color: #245ac1;
+	font-size: 13px;
+}
+#pluginList {
+	margin-top: 16px;
+	max-height: 44vh;
+	overflow: auto;
+	scrollbar-width: thin;
+}
+.pluginItem {
+	border-top: 1px solid var(--line);
+	padding: 12px 0;
+	display: grid;
+	grid-template-columns: minmax(0, 1fr) auto;
+	align-items: center;
+	overflow-wrap: anywhere;
+}
+.pluginItem p {
+	grid-column: 1 / -1;
+	margin-top: 4px;
+}
+.pluginItem button {
+	grid-area: 1 / 2;
+	border: 1px solid var(--line);
+	padding: 4px 9px;
+}
+.pluginItem.blocked b {
+	color: #b13817;
+}
+.cloud {
+	background: #f5f6f8;
+	border-radius: 8px;
+	padding: 12px 14px;
+}
+#pluginFeedback {
+	color: #99530c;
+}
+#pluginDialog .buttons {
+	justify-content: space-between;
+	margin-top: 16px;
+}
+#openHx {
+	border: 1px solid var(--line);
+}

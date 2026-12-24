@@ -1,6 +1,14 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { mkdtempSync, mkdirSync, writeFileSync, rmSync } from 'node:fs'
+import {
+	cpSync,
+	existsSync,
+	mkdtempSync,
+	mkdirSync,
+	renameSync,
+	writeFileSync,
+	rmSync
+} from 'node:fs'
 import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 import { _electron } from 'playwright-core'
@@ -30,6 +38,8 @@ test('Windows 与两种 Mac 架构使用对应的 JDK 和 CLI', (t) => {
 			JSON.stringify({ nameShort: 'HBuilderV-Alpha', hbuilderxVersion: sdkVersion })
 		)
 		assert.deepEqual(builder(root, platform), {
+			kind: 'HBuilder V',
+			version: sdkVersion,
 			program: exe,
 			args: mac ? [] : [join(app, 'out/cli.js'), 'cli']
 		})
@@ -92,7 +102,7 @@ test('桌面设置、签名切换、无效路径纠正和失败恢复', async (t
 	await page.waitForSelector('#health.missing')
 	assert.equal(await page.title(), 'Tao PackX')
 	assert.equal(await page.innerText('header b'), 'Tao PackX')
-	assert.match(await page.innerText('#start'), /配置 HBuilder V/)
+	assert.match(await page.innerText('#start'), /配置开发工具/)
 	await page.click('#preferences')
 	await page.fill('#home', join(temp, 'other'))
 	await page.keyboard.press('Escape')
@@ -153,4 +163,92 @@ test('桌面设置、签名切换、无效路径纠正和失败恢复', async (t
 		assert.equal(await page.isVisible('#androidPackage'), true)
 		assert.equal(await page.inputValue('#packageName'), 'dev.example.app')
 	}
+})
+
+test('普通项目可在配置 SDK 前管理插件，切换 Vapor 隐藏入口并清除 AppKey', async (t) => {
+	const temp = mkdtempSync(join(tmpdir(), 'tao-packx-plugins-ui-'))
+	const folder = join(temp, 'offline')
+	const project = join(temp, 'classic')
+	const vapor = join(temp, 'vapor')
+	mkdirSync(join(folder, 'android'), { recursive: true })
+	mkdirSync(project)
+	mkdirSync(vapor)
+	writeFileSync(
+		join(project, 'manifest.json'),
+		'{"appid":"demo","app-plus":{"nativePlugins":{"select":{}}}}'
+	)
+	writeFileSync(join(vapor, 'manifest.json'), '{"appid":"demo","uni-app-x":{"vapor":true}}')
+	writeFileSync(join(folder, 'android/select.jar'), 'test')
+	writeFileSync(
+		join(folder, 'package.json'),
+		JSON.stringify({
+			id: 'select',
+			_dp_nativeplugin: {
+				android: { plugins: [{ type: 'module', name: 'select', class: 'test.Select' }] }
+			}
+		})
+	)
+	const app = await _electron.launch({
+		args: ['.', '--user-data-dir=' + join(temp, 'profile')],
+		env: { ...process.env, HBUILDER_PATH: join(temp, 'missing'), TAO_PACKX_HOME: temp }
+	})
+	t.after(async () => {
+		await app.close()
+		rmSync(temp, { recursive: true, force: true, maxRetries: 3 })
+	})
+	const page = await app.firstWindow()
+	page.setDefaultTimeout(6000)
+	await page.waitForSelector('#health.missing')
+	await page.fill('#project', project)
+	await page.keyboard.press('Tab')
+	await page.click('#start:has-text("处理插件问题")')
+	await page.waitForSelector('#pluginDialog .blocked')
+	await page.click('#openHx')
+	await page.waitForSelector('#pluginFeedback:has-text("环境设置")')
+	await app.evaluate(({ dialog }, dir) => {
+		dialog.showOpenDialog = async () => ({ filePaths: [dir], canceled: false })
+		dialog.showMessageBox = async () => ({ response: 0 })
+	}, folder)
+	await page.click('button:has-text("导入离线包")')
+	await page.waitForSelector('#pluginList:has-text("已导入工作目录")')
+	await page.click('button:has-text("移除副本")')
+	await page.click('#closePlugins')
+	await page.waitForSelector('#start:has-text("配置开发工具")')
+	assert.equal(existsSync(join(project, 'nativeplugins')), false)
+	await page.fill('#appkey', 'appkey-demo')
+	await page.fill('#sdk', join(temp, 'android'))
+	await page.keyboard.press('Tab')
+	await page.waitForFunction(() => localStorage.preferences?.includes('android'))
+	assert.equal(
+		(await page.evaluate(() => localStorage.preferences)).includes('appkey-demo'),
+		false
+	)
+	await page.reload()
+	await page.waitForSelector('#pluginSummary:has-text("未发现阻断项")')
+	const original = join(project, 'nativeplugins/select')
+	cpSync(folder, original, { recursive: true })
+	await page.click('#pluginCheck')
+	await page.waitForSelector('#pluginList:has-text("已导入工作目录")')
+	await app.evaluate(({ dialog, shell }) => {
+		dialog.showMessageBox = async () => ({ response: 1 })
+		shell.trashItem = async (path) => {
+			globalThis.trashPath = path
+		}
+	})
+	await page.click('button:has-text("移除副本")')
+	await page.waitForFunction(() => !document.getElementById('start').disabled)
+	const copy = await app.evaluate(() => globalThis.trashPath)
+	assert.equal(dirname(copy), join(temp, '.local/plugins'))
+	renameSync(copy, join(temp, 'trash'))
+	await page.click('#refreshPlugins')
+	await page.waitForSelector('#pluginList:has-text("使用项目内插件")')
+	assert.equal(existsSync(join(original, 'android/select.jar')), true)
+	assert.equal(existsSync(join(folder, 'android/select.jar')), true)
+	await page.click('#closePlugins')
+	await page.fill('#appkey', 'appkey-demo')
+	await page.fill('#project', vapor)
+	await page.keyboard.press('Tab')
+	await page.waitForSelector('#projectType:has-text("Vapor")')
+	assert.equal(await page.isVisible('#pluginCheck'), false)
+	assert.equal(await page.inputValue('#appkey'), '')
 })

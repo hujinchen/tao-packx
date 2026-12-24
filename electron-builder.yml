@@ -15,10 +15,16 @@ extraResources:
           - modules.mjs
           - ios.mjs
           - ios/**/*
+          - uniapp-plugins.mjs
           - android/*.gradle
           - android/gradle.properties
           - android/app/build.gradle
           - android/app/src/main/**/*
+          - android-uniapp/*.gradle
+          - android-uniapp/gradle.properties
+          - android-uniapp/app/build.gradle
+          - android-uniapp/app/src/main/**/*
+          - android-uniapp/*.mjs
     - from: node_modules
       to: engine/node_modules
       filter:

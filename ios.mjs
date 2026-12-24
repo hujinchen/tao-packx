@@ -22,10 +22,19 @@ const archive = 'UniAppXSDK-iOS-Vapor@5.38.zip'
 const sdkHash = 'a7cd52f5d248fce856575bbcaf9a009821cea152f6823658b1ac12b7f1cd5d8b'
 const capture = { stdio: 'pipe' }
 
-export function iosEnvironment(workspace) {
+export function checkXcode(classic = false) {
 	if (process.platform !== 'darwin') throw new Error('iOS 本地打包需要 macOS 和 Xcode')
 	run('xcodebuild', ['-checkFirstLaunchStatus'], capture)
 	run('xcrun', ['--sdk', 'iphoneos', '--show-sdk-path'], capture)
+	if (classic) {
+		if (!(Number(run('xcodebuild', ['-version'], capture).match(/Xcode (\d+)/)?.[1]) >= 26))
+			throw new Error('普通 uni-app iOS 需要 Xcode 26 及以上版本')
+		run('pod', ['--version'], capture)
+	}
+}
+
+export function iosEnvironment(workspace) {
+	checkXcode()
 	const sdk = join(workspace, '.local/ios-sdk', sdkFolder, 'SDK')
 	return {
 		sdk,

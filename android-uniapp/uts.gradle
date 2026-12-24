@@ -1,0 +1,29 @@
+apply plugin: 'com.android.library'
+apply plugin: 'org.jetbrains.kotlin.android'
+
+def plan = gradle.ext.nativePlan
+def plugin = plan.uts.find { "uts-${it.id}" == project.name }
+android {
+    namespace = plugin.namespace
+    compileSdk 36
+    defaultConfig {
+        minSdk plan.minSdk
+        ndk { abiFilters.addAll(plan.abis) }
+    }
+    sourceSets.main {
+        manifest.srcFile 'AndroidManifest.xml'
+        java.srcDir plugin.folder
+        res.srcDir new File(plugin.folder, 'res')
+        assets.srcDir new File(plugin.folder, 'assets')
+    }
+    compileOptions {
+        sourceCompatibility JavaVersion.VERSION_17
+        targetCompatibility JavaVersion.VERSION_17
+    }
+}
+kotlin { compilerOptions { jvmTarget.set(org.jetbrains.kotlin.gradle.dsl.JvmTarget.JVM_17) } }
+dependencies {
+    compileOnly files(plan.libraries)
+    compileOnly 'com.alibaba:fastjson:1.2.83'
+    plan.maven.each { dep -> compileOnly dep }
+}

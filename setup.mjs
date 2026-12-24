@@ -2,19 +2,54 @@ import { createHash } from 'node:crypto'
 import { execFileSync } from 'node:child_process'
 import { createReadStream, existsSync, mkdirSync } from 'node:fs'
 import { join, relative } from 'node:path'
-import { host, toolchain } from './platform.mjs'
+import { builder, builderPath, host, toolchain } from './platform.mjs'
+import { uniAppSdk, sdkDirectory } from './project.mjs'
 import { parseArgs } from 'node:util'
 
-const { values } = parseArgs({ options: { platform: { type: 'string', default: 'android' } } })
+const { values } = parseArgs({
+	options: {
+		'platform': { type: 'string', default: 'android' },
+		'sdk': { type: 'string' },
+		'help': { type: 'boolean', short: 'h' },
+		'project-type': { type: 'string' }
+	}
+})
+if (values.help) {
+	console.log(
+		'node setup.mjs [--platform android|ios] [--project-type uni-app|uni-app-x] [--sdk 普通离线SDK解压目录]'
+	)
+	process.exit(0)
+}
+const projectType = values['project-type'] || (values.sdk ? 'uni-app' : 'uni-app-x')
+if (!['uni-app', 'uni-app-x'].includes(projectType))
+	throw new Error('--project-type 只支持 uni-app 和 uni-app-x')
+const classic = projectType === 'uni-app'
 if (!['android', 'ios'].includes(values.platform))
 	throw new Error('--platform 只支持 android 或 ios')
-if (values.platform === 'ios') {
+if (classic && (values.sdk || values.platform === 'ios')) {
+	const { version } = builder(builderPath(), host(), projectType)
+	uniAppSdk(
+		values.sdk ||
+			sdkDirectory(
+				process.env.TAO_PACKX_HOME || import.meta.dirname,
+				values.platform,
+				version
+			),
+		values.platform,
+		version
+	)
+}
+if (values.platform === 'ios' && classic) {
+	const { checkXcode } = await import('./ios.mjs')
+	checkXcode(true)
+	console.log('普通 uni-app iOS 环境已就绪')
+} else if (values.platform === 'ios') {
 	const { setupIos } = await import('./ios.mjs')
 	await setupIos(process.env.TAO_PACKX_HOME || import.meta.dirname)
 } else {
 	const local = join(process.env.TAO_PACKX_HOME || import.meta.dirname, '.local')
 	const { mac, exe } = host()
-	const { jdkFiles, gradleFiles } = toolchain(local)
+	const { jdkFiles, gradleFiles, gradleVersion } = toolchain(local, host(), projectType)
 	const jdkFolder = mac ? 'jdk21-' + process.arch : 'jdk21'
 	const jdkEntries = jdkFiles.map((file) => relative(join(local, jdkFolder), file))
 	const cpu = process.arch === 'arm64' ? 'aarch64' : 'x64'
@@ -42,9 +77,11 @@ if (values.platform === 'ios') {
 					1
 				],
 		[
-			'gradle-9.2.1-bin.zip',
-			'https://services.gradle.org/distributions/gradle-9.2.1-bin.zip',
-			'72F44C9F8EBCB1AF43838F45EE5C4AA9C5444898B3468AB3F4AF7B6076C5BC3F',
+			'gradle-' + gradleVersion + '-bin.zip',
+			'https://services.gradle.org/distributions/gradle-' + gradleVersion + '-bin.zip',
+			classic
+				? 'BD71102213493060956EC229D946BEEE57158DBD89D0E62B91BCA0FA2C5F3531'
+				: '72F44C9F8EBCB1AF43838F45EE5C4AA9C5444898B3468AB3F4AF7B6076C5BC3F',
 			'.',
 			gradleFiles.map((file) => relative(local, file))
 		],
@@ -73,15 +110,16 @@ if (values.platform === 'ios') {
 				: '89D108360A3BF2924D3BEA837239EDACCC22FD6FF5BEFD3787C4348A9FE4F09D',
 			'android-sdk',
 			'platform-tools/adb' + exe
-		],
-		[
+		]
+	]
+	if (!classic)
+		packages.push([
 			'Android-uni-app-x-vapor-SDK@101542-5.38.zip',
 			'https://web-ext-storage.dcloud.net.cn/uni-app-x/sdk/Android-Vapor/Android-uni-app-x-vapor-SDK@101542-5.38.zip',
 			'D5A8CC77137EFA24EB358BD09D440242A53A23BE165D7D1239C44998B77F8F63',
 			'.',
 			'Android-uni-app-x-vapor-SDK@101542-5.38/SDK/libs/app-runtime-release.aar'
-		]
-	]
+		])
 	async function digest(path) {
 		const hash = createHash('sha256')
 		for await (const chunk of createReadStream(path)) hash.update(chunk)
@@ -126,6 +164,6 @@ if (values.platform === 'ios') {
 			)
 		}
 	}
-	if (!toolchain(local).ready) throw new Error('Android 工具链安装不完整')
+	if (!toolchain(local, host(), projectType).ready) throw new Error('Android 工具链安装不完整')
 	console.log('Android 工具链已就绪。首次打包请允许 Gradle 联网下载依赖。')
 }

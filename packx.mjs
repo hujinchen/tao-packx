@@ -1,8 +1,15 @@
 import { existsSync, mkdirSync, copyFileSync, writeFileSync, cpSync } from 'node:fs'
 import { resolve, join } from 'node:path'
 import { parseArgs } from 'node:util'
-import { validatePackage, verifyApk, projectInfo } from './project.mjs'
-import { run, exportApp, toolchain } from './platform.mjs'
+import {
+	validatePackage,
+	verifyApk,
+	projectInfo,
+	projectManifest,
+	sdkDirectory,
+	uniAppSdk
+} from './project.mjs'
+import { run, exportApp, toolchain, builder, builderPath, host } from './platform.mjs'
 import { prepareNative, verifyRegistration } from './native.mjs'
 
 const root = import.meta.dirname
@@ -13,19 +20,28 @@ async function main() {
 	const { positionals, values } = parseArgs({
 		allowPositionals: true,
 		options: {
-			platform: { type: 'string', default: 'android' },
-			bundle: { type: 'string' },
-			profile: { type: 'string' },
-			package: { type: 'string' },
-			icon: { type: 'string' },
-			online: { type: 'boolean' },
-			sign: { type: 'boolean' },
-			help: { type: 'boolean', short: 'h' }
+			'platform': { type: 'string', default: 'android' },
+			'check-plugins': { type: 'boolean' },
+			'sdk': { type: 'string' },
+			'appkey': { type: 'string' },
+			'bundle': { type: 'string' },
+			'profile': { type: 'string' },
+			'package': { type: 'string' },
+			'icon': { type: 'string' },
+			'online': { type: 'boolean' },
+			'sign': { type: 'boolean' },
+			'help': { type: 'boolean', short: 'h' }
 		}
 	})
 	if (values.help || positionals.length !== 1) {
 		console.log(
 			'Android: node packx.mjs <项目目录> [--package dev.taopackx.demo] [--icon 项目内.png] [--online] [--sign]\niOS (Mac): node packx.mjs <项目目录> --platform ios --bundle com.example.demo --profile app.mobileprovision [--icon 项目内.png]'
+		)
+		console.log(
+			'普通 uni-app 另需 HBuilderX、--sdk <离线 SDK 解压目录>、--appkey <AppKey>（或使用 TAO_PACKX_APPKEY）'
+		)
+		console.log(
+			'只预检普通 uni-app 插件：node packx.mjs <项目目录> --check-plugins [--platform android|ios]'
 		)
 		if (!values.help) process.exitCode = 1
 		return
@@ -35,28 +51,83 @@ async function main() {
 	if (!existsSync(join(project, 'manifest.json'))) throw new Error('项目目录缺少 manifest.json')
 	if (!['android', 'ios'].includes(values.platform))
 		throw new Error('--platform 只支持 android 或 ios')
+	const source = projectManifest(project)
+	const info = projectInfo(project, source)
+	const classic = info.projectType === 'uni-app'
+	if (values['check-plugins']) {
+		if (!classic) throw new Error('插件预检仅适用于普通 uni-app')
+		const { previewUniAppPlugins } = await import('./uniapp-plugins.mjs')
+		const report = previewUniAppPlugins(project, {
+			platform: values.platform,
+			workspace,
+			source
+		})
+		console.log('已声明的官方模块', report.modules.join('、') || '无')
+		for (const plugin of report.plugins)
+			console.log(plugin.id, plugin.issue || (plugin.imported ? '已导入' : '项目内已配置'))
+		for (const item of report.uts)
+			console.log(
+				item.id,
+				item.encrypted
+					? '加密 UTS，若参与打包请准备授权源码或使用 HBuilderX 云打包'
+					: 'UTS，待导出验证'
+			)
+		console.log(
+			'插件预检完成，阻断',
+			report.blocked,
+			'项，提醒',
+			report.warnings,
+			'项。实际以本次导出为准。'
+		)
+		if (report.blocked) process.exitCode = 1
+		return
+	}
+	const appkey = (values.appkey ?? process.env.TAO_PACKX_APPKEY)?.trim()
+	const icon = values.icon && resolve(project, values.icon)
+	if (icon && (!existsSync(icon) || !/\.(png|jpe?g)$/i.test(icon)))
+		throw new Error('请指定存在的 PNG 或 JPEG 图标')
+	let sdk, tool
+	if (classic) {
+		tool = builder(builderPath(), host(), info.projectType)
+		sdk = uniAppSdk(
+			values.sdk || sdkDirectory(workspace, values.platform, tool.version),
+			values.platform,
+			tool.version
+		)
+		if (!appkey)
+			throw new Error('普通 uni-app 需要 DCloud AppKey，请设置 TAO_PACKX_APPKEY 或 --appkey')
+	} else if (values.sdk || values.appkey) throw new Error('--sdk 和 --appkey 仅用于普通 uni-app')
 	if (values.platform === 'ios') {
 		if (values.package || values.sign || values.online)
 			throw new Error(
 				'iOS 请使用 --bundle 和 --profile；--package、--sign、--online 仅用于 Android'
 			)
-		const { buildIos } = await import('./ios.mjs')
-		await buildIos({
+		const { buildIos, checkXcode } = await import('./ios.mjs')
+		const config = {
 			project,
-			bundle: values.bundle || projectInfo(project).bundle,
+			bundle: values.bundle || info.bundle,
 			profile: values.profile,
-			icon: values.icon && resolve(project, values.icon),
+			icon,
 			workspace
-		})
+		}
+		if (classic) {
+			checkXcode(true)
+			const { buildUniAppIos } = await import('./ios/uniapp.mjs')
+			const { resources } = exportApp(project, 'ios', source, tool)
+			await buildUniAppIos({
+				...config,
+				resources,
+				manifest: source,
+				sdkPath: sdk,
+				appKey: appkey
+			})
+		} else await buildIos(config)
 		return
 	}
 	if (values.bundle || values.profile)
 		throw new Error('--bundle 和 --profile 需要同时指定 --platform ios')
-	const packageName = values.package ?? projectInfo(project).packageName
+	const packageName = values.package ?? info.packageName
 	validatePackage(packageName)
-	const icon = values.icon && resolve(project, values.icon)
-	if (icon && (!existsSync(icon) || !/[.](png|jpe?g)$/i.test(icon)))
-		throw new Error('请指定存在的 PNG 或 JPEG 图标')
 	if (values.sign) {
 		for (const key of [
 			'TAO_PACKX_STORE',
@@ -69,17 +140,40 @@ async function main() {
 		process.env.TAO_PACKX_STORE = resolve(process.env.TAO_PACKX_STORE)
 		if (!existsSync(process.env.TAO_PACKX_STORE)) throw new Error('签名文件不存在')
 	}
-	const { javaHome, java, tools, gradle, aapt, aapt2, zipalign, ready } = toolchain(local)
-	if (!ready) throw new Error('请先在环境设置中安装工具链，命令行可执行 node setup.mjs')
+	const { javaHome, java, tools, gradleFiles, aapt, aapt2, zipalign, ready } = toolchain(
+		local,
+		host(),
+		info.projectType
+	)
+	if (!ready)
+		throw new Error(
+			'请先在环境设置中安装工具链，命令行可执行 node setup.mjs' +
+				(classic ? ' --project-type uni-app' : '')
+		)
 	const env = { ...process.env }
 	delete env.ELECTRON_RUN_AS_NODE
-	const { resources, manifest } = exportApp(project, 'android')
+	if (classic) env.TAO_PACKX_APPKEY = appkey
+	else delete env.TAO_PACKX_APPKEY
+	const { resources, manifest } = exportApp(project, 'android', source, tool)
 	const signing = values.sign ? 'signed' : 'test'
-	const nativeDir = join(local, 'build', packageName, signing, 'native')
-	const native = prepareNative(project, resources, manifest, nativeDir)
+	const build = join(local, 'build', classic ? 'android-uniapp' : '', packageName, signing)
+	const nativeDir = join(build, 'native')
+	const uni = classic && (await import('./android-uniapp/native.mjs'))
+	const native = classic
+		? uni.prepareUniAndroid({
+				source,
+				workspace,
+				project,
+				resources,
+				manifest,
+				sdk,
+				dir: nativeDir,
+				packageName
+			})
+		: prepareNative(project, resources, manifest, nativeDir)
 	console.log('Android minSdk', native.minSdk, 'ABI', native.abis.join(', '))
 	console.log(
-		'UTS 插件',
+		'原生插件',
 		native.plugins.map((p) => p.id).join(', ') || '无',
 		'本地 AAR/JAR',
 		native.libraries.length,
@@ -96,18 +190,21 @@ async function main() {
 		values.online ? '允许下载依赖' : 'Gradle 离线'
 	)
 	// 安装目录只读，Gradle 在用户工作目录中运行，沿用相邻的 .local 缓存与签名。
-	const android = join(workspace, process.env.TAO_PACKX_HOME ? '.tao-packx-android' : 'android')
-	if (process.env.TAO_PACKX_HOME)
-		cpSync(join(root, 'android'), android, {
+	const template = classic ? 'android-uniapp' : 'android'
+	const android = classic
+		? join(local, 'android-uniapp')
+		: join(workspace, process.env.TAO_PACKX_HOME ? '.tao-packx-android' : 'android')
+	if (classic || process.env.TAO_PACKX_HOME)
+		cpSync(join(root, template), android, {
 			recursive: true,
 			filter: (path) => !/[\\/](build|\.gradle|\.kotlin)$/.test(path)
 		})
 	run(
 		java,
 		[
-			'-javaagent:' + join(gradle, 'agents/gradle-instrumentation-agent-9.2.1.jar'),
+			'-javaagent:' + gradleFiles[2],
 			'-jar',
-			join(gradle, 'gradle-gradle-cli-main-9.2.1.jar'),
+			gradleFiles[0],
 			':app:assembleRelease',
 			'--console=plain',
 			'-PresourcesDir=' + resources,
@@ -129,10 +226,10 @@ async function main() {
 			}
 		}
 	)
-	const apk = join(local, 'build', packageName, signing, 'outputs/apk/release/app-release.apk')
+	const apk = join(build, 'outputs/apk/release/app-release.apk')
 	process.send?.({ step: 3 })
 	console.log('[3/3] 校验签名、对齐、启动入口、插件注册和资源')
-	verifyRegistration(nativeDir, native.plugins)
+	if (!classic) verifyRegistration(nativeDir, native.plugins)
 	const report = run(
 		java,
 		['-jar', join(tools, 'lib/apksigner.jar'), 'verify', '--verbose', apk],
@@ -140,20 +237,32 @@ async function main() {
 			stdio: ['ignore', 'pipe', 'inherit']
 		}
 	)
-	const log = join(local, 'build', packageName, signing, 'signature.log')
+	const log = join(build, 'signature.log')
 	writeFileSync(log, report)
 	const warnings = report.match(/^WARNING: META-INF\/.*not protected by signature.*$/gm) ?? []
 	console.log(report.replace(/^WARNING: META-INF\/.*not protected by signature.*$/gm, '').trim())
 	if (warnings.length)
 		console.warn('v1 签名未覆盖 ' + warnings.length + ' 个 META-INF 元数据条目，详见 ' + log)
 	run(zipalign, ['-c', '-P', '16', '4', apk])
-	verifyApk(
-		run(aapt2, ['dump', 'badging', apk], { stdio: 'pipe' }),
-		run(aapt, ['list', apk], { stdio: 'pipe' }),
-		manifest,
-		packageName,
-		native
-	)
+	const badging = run(aapt2, ['dump', 'badging', apk], { stdio: 'pipe' })
+	if (classic)
+		uni.verifyUniApk({
+			apk,
+			badging,
+			manifest,
+			packageName,
+			native,
+			appkey,
+			xmltree: run(aapt, ['dump', 'xmltree', apk, 'AndroidManifest.xml'], { stdio: 'pipe' })
+		})
+	else
+		verifyApk(
+			badging,
+			run(aapt, ['list', apk], { stdio: 'pipe' }),
+			manifest,
+			packageName,
+			native
+		)
 	const output = process.env.TAO_PACKX_OUTPUT || join(workspace, 'output')
 	mkdirSync(output, { recursive: true })
 	const file = join(output, [packageName, manifest.version.code, signing].join('-') + '.apk')

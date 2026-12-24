@@ -1,0 +1,202 @@
+import { readFileSync, writeFileSync, mkdirSync, readdirSync } from 'node:fs'
+import { join, dirname } from 'node:path'
+import { files } from '../native.mjs'
+
+// 普通 Android 离线 SDK 按功能选择库，不能把示例工程中的全部服务打入应用。
+export function androidModules({
+	sdk,
+	dir,
+	packageName,
+	plus,
+	properties,
+	application,
+	permissions,
+	plan,
+	uts
+}) {
+	const available = readdirSync(join(sdk, 'SDK/libs'))
+	const libs = new Set()
+	function include(prefix) {
+		const matches = available.filter(
+			(name) =>
+				(name === prefix + '.aar' ||
+					name.startsWith(prefix + '-') ||
+					name.startsWith(prefix + '@') ||
+					name.startsWith(prefix + '_')) &&
+				name.endsWith('.aar')
+		)
+		if (matches.length !== 1)
+			throw new Error('请检查普通离线 SDK/libs 中的 ' + prefix + '，应有唯一的对应 AAR')
+		libs.add(join(sdk, 'SDK/libs', matches[0]))
+	}
+	for (const prefix of [
+		'lib.5plus.base-release',
+		'android-gif-drawable',
+		'uniapp-v8-release',
+		'oaid_sdk',
+		'install-apk-release',
+		'breakpad-build-release'
+	])
+		include(prefix)
+	const modules = plus.modules ?? {}
+	const configs = plus.distribute?.sdkConfigs ?? {}
+	const features = properties.getElementsByTagName('features')[0]
+	if (!features) throw new Error('SDK 的 dcloud_properties.xml 缺少 features')
+	function register(parent, tag, name, value) {
+		let item = [...parent.getElementsByTagName(tag)].find(
+			(e) => e.getAttribute('name') === name
+		)
+		if (!item) {
+			item = properties.createElement(tag)
+			item.setAttribute('name', name)
+			parent.appendChild(item)
+		}
+		item.setAttribute('value', value)
+		return item
+	}
+	const names = {
+		Camera: 'io.dcloud.js.camera.CameraFeatureImpl',
+		Barcode: 'io.dcloud.feature.barcode2.BarcodeFeatureImpl',
+		VideoPlayer: 'io.dcloud.media.MediaFeatureImpl',
+		OAuth: 'io.dcloud.feature.oauth.OAuthFeatureImpl',
+		Share: 'io.dcloud.share.ShareFeatureImpl',
+		Payment: 'io.dcloud.feature.payment.PaymentFeatureImpl'
+	}
+	const providers = {
+		'payment.alipay': ['AliPay', 'io.dcloud.feature.payment.alipay.AliPay'],
+		'payment.weixin': ['Payment-Weixin', 'io.dcloud.feature.payment.weixin.WeiXinPay'],
+		'share.weixin': ['Weixin', 'io.dcloud.share.mm.WeiXinApiManager'],
+		'oauth.weixin': ['OAuth-Weixin', 'io.dcloud.feature.oauth.weixin.WeiXinOAuthService'],
+		'oauth.univerify': ['OAuth-IGETui', 'io.dcloud.feature.igetui.GeTuiOAuthService']
+	}
+	const wx = new Set()
+	const placeholders = plan.placeholders
+	let wxid
+	const allow = (...items) => permissions(items.map((p) => 'android.permission.' + p))
+	allow('INTERNET', 'ACCESS_NETWORK_STATE')
+	for (const name of Object.keys(modules)) {
+		if (name === 'Webview-x5') {
+			include('webview-x5-release')
+			include('weex_webview-x5-release')
+			continue
+		}
+		if (name === 'FacialRecognitionVerify') {
+			for (const lib of [
+				'uni-facialVerify-release',
+				'aliyun-base',
+				'aliyun-facade',
+				'aliyun-face',
+				'aliyun-faceaudio',
+				'aliyun-facelanguage',
+				'aliyun-photinus',
+				'aliyun-wishverify',
+				'Android-AliyunFaceGuard',
+				'APSecuritySDK-deepSec'
+			])
+				include(lib)
+			plan.maven.push('com.aliyun.dpa:oss-android-sdk:+', 'com.squareup.okio:okio:1.14.0')
+			allow('CAMERA')
+			continue
+		}
+		if (name === 'Geolocation') {
+			allow('ACCESS_FINE_LOCATION', 'ACCESS_COARSE_LOCATION', 'ACCESS_WIFI_STATE')
+			for (const [key, cfg] of Object.entries(configs.geolocation ?? {}))
+				if (key !== 'system' && (!cfg.__platform__ || cfg.__platform__.includes('android')))
+					throw new Error('普通 uni-app Android 尚未适配定位服务 ' + key)
+			continue
+		}
+		if (name === 'UniNView') continue
+		if (!Object.hasOwn(names, name)) throw new Error('普通 uni-app Android 未适配模块 ' + name)
+		const feature = register(features, 'feature', name, names[name])
+		if (name === 'VideoPlayer') {
+			include('media-release')
+			include('weex_videoplayer-release')
+		}
+		if (name === 'Camera' || name === 'Barcode') allow('CAMERA')
+		const group = name.toLowerCase()
+		if (!['payment', 'oauth', 'share'].includes(group)) continue
+		for (const [service, cfg] of Object.entries(configs[group] ?? {})) {
+			if (cfg.__platform__ && !cfg.__platform__.includes('android')) continue
+			const entry = providers[group + '.' + service]
+			if (!entry) throw new Error('普通 uni-app Android 未适配服务 ' + group + '.' + service)
+			include(group + '-' + service + '-release')
+			register(feature, 'module', ...entry)
+			if (service === 'univerify') {
+				const id = cfg.appid || placeholders.GY_APP_ID || placeholders.GETUI_APPID
+				if (!id)
+					throw new Error(
+						'一键登录需要在 nativeResources/android/manifestPlaceholders.json 填写离线一键登录应用 ID（GY_APP_ID）'
+					)
+				Object.assign(placeholders, {
+					GY_APP_ID: id,
+					GETUI_APPID: id,
+					GT_INSTALL_CHANNEL: 'HBuilder'
+				})
+			} else if (service === 'alipay') {
+				plan.maven.push('com.alipay.sdk:alipaysdk-android:15.8.11')
+				allow('ACCESS_WIFI_STATE')
+			} else {
+				if (!cfg.appid || (wxid && wxid !== cfg.appid))
+					throw new Error('微信支付、分享与登录请填写一致的 appid')
+				wxid = cfg.appid
+				wx.add(group === 'payment' ? 'WXPayEntryActivity' : 'WXEntryActivity')
+				allow('MODIFY_AUDIO_SETTINGS')
+			}
+		}
+	}
+	if (wx.size) {
+		plan.maven.push('com.tencent.mm.opensdk:wechat-sdk-android-without-mta:6.8.0')
+		application('meta-data', { name: 'WX_APPID', value: wxid })
+		const samples = files(sdk)
+		for (const name of wx) {
+			const sample = samples.find(
+				(path) =>
+					path.endsWith('wxapi/' + name + '.java') ||
+					path.endsWith('wxapi\\' + name + '.java')
+			)
+			if (!sample) throw new Error('请保留 Android SDK 示例工程中的 wxapi/' + name + '.java')
+			const out = join(dir, 'java/wxapi', name + '.java')
+			mkdirSync(dirname(out), { recursive: true })
+			writeFileSync(
+				out,
+				readFileSync(sample, 'utf8').replace(
+					/package\s+[\w.]+;/,
+					'package ' + packageName + '.wxapi;'
+				)
+			)
+			const pay = name === 'WXPayEntryActivity'
+			if (pay)
+				application('activity', {
+					name: 'io.dcloud.feature.payment.weixin.WXPayProcessMeadiatorActivity',
+					exported: 'false',
+					excludeFromRecents: 'true',
+					theme: '@style/ProjectDialogTheme'
+				})
+			const activity = application('activity', {
+				name: packageName + '.wxapi.' + name,
+				exported: 'true',
+				launchMode: 'singleTop',
+				theme: '@android:style/Theme.Translucent.NoTitleBar'
+			})
+			if (!pay) {
+				const filter = application('intent-filter', {}, activity)
+				application('action', { name: 'android.intent.action.VIEW' }, filter)
+				application('category', { name: 'android.intent.category.DEFAULT' }, filter)
+				application('data', { scheme: wxid }, filter)
+			}
+		}
+	}
+	if (uts.length || modules.FacialRecognitionVerify) {
+		include('utsplugin-release')
+		plan.maven.push(
+			'com.squareup.okhttp3:okhttp:3.12.12',
+			'androidx.core:core-ktx:1.6.0',
+			'org.jetbrains.kotlin:kotlin-stdlib:2.2.0',
+			'org.jetbrains.kotlin:kotlin-reflect:2.2.0',
+			'org.jetbrains.kotlinx:kotlinx-coroutines-core:1.8.1',
+			'org.jetbrains.kotlinx:kotlinx-coroutines-android:1.8.1',
+			'com.github.getActivity:XXPermissions:18.63'
+		)
+	}
+	return [...libs]
+}

@@ -27,6 +27,7 @@ function fixture(t, distribute = {}) {
 		'app-android': { distribute }
 	}
 	const www = root + manifest.id + '/www/'
+	put('manifest.json', { appid: manifest.id })
 	put(www + 'manifest.json', manifest)
 	put(www + 'app-service.js', '')
 	put(www + 'bytes/app.bytes', '')
@@ -43,7 +44,10 @@ test('项目包名优先，缺省时由 AppID 生成，未导出的插件不参�
 	const { project, put, plan } = fixture(t)
 	put('manifest.json', '{// demo\n"appid":"__UNI__123"}')
 	assert.equal(projectInfo(project).packageName, 'dev.taopackx.app__uni__123')
-	put('manifest.json', { 'app-android': { distribute: { packagename: 'com.demo.app' } } })
+	put('manifest.json', {
+		'appid': '__UNI__123',
+		'app-android': { distribute: { packagename: 'com.demo.app' } }
+	})
 	assert.equal(projectInfo(project).packageName, 'com.demo.app')
 	put('uni_modules/unused/utssdk/app-android/config.json', 'invalid')
 	assert.deepEqual(plan().plugins, [])

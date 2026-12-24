@@ -1,0 +1,172 @@
+import test from 'node:test'
+import assert from 'node:assert/strict'
+import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import {
+	importUniAppPlugin,
+	inspectUniAppPlugins,
+	previewUniAppPlugins
+} from '../uniapp-plugins.mjs'
+
+function fixture(t) {
+	const project = mkdtempSync(join(tmpdir(), 'tao-packx-uniapp-plugins-'))
+	t.after(() => rmSync(project, { recursive: true, force: true }))
+	writeFileSync(
+		join(project, 'manifest.json'),
+		JSON.stringify({
+			'app-plus': {
+				modules: { Camera: {}, Payment: {} },
+				nativePlugins: {
+					'lemonjk-FileSelect': {
+						__plugin_info__: { name: 'APP文件选择', url: 'https://example.test/plugin' }
+					}
+				}
+			}
+		})
+	)
+	return project
+}
+
+test('列出官方模块，区分纯 JS uni_modules，并报告缺失的私有/云插件包', (t) => {
+	const project = fixture(t)
+	mkdirSync(join(project, 'uni_modules/uni-icons/components'), { recursive: true })
+	writeFileSync(join(project, 'uni_modules/uni-icons/components/uni-icons.vue'), '<template/>')
+	const result = inspectUniAppPlugins(project, { platform: 'android' })
+	assert.deepEqual(result.modules, ['Camera', 'Payment'])
+	assert.deepEqual(result.nativeUniModules, [])
+	assert.equal(result.nativePlugins[0].id, 'lemonjk-FileSelect')
+	assert.equal(result.missing.length, 1)
+	assert.equal(result.ready, false)
+	assert.match(result.issues[0], /nativeplugins\/lemonjk-FileSelect\/android/)
+})
+
+test('检测到平台离线插件库时提供可供构建端接入的路径', (t) => {
+	const project = fixture(t)
+	const library = join(project, 'nativeplugins/lemonjk-FileSelect/android/libs/select.aar')
+	mkdirSync(join(library, '..'), { recursive: true })
+	writeFileSync(library, 'aar')
+	writeFileSync(
+		join(project, 'nativeplugins/lemonjk-FileSelect/package.json'),
+		JSON.stringify({
+			id: 'lemonjk-FileSelect',
+			_dp_nativeplugin: {
+				android: {
+					plugins: [{ name: 'lemonjk-FileSelect', type: 'module', class: 'FileSelect' }]
+				}
+			}
+		})
+	)
+	const result = inspectUniAppPlugins(project, { platform: 'android' })
+	assert.equal(result.ready, true)
+	assert.deepEqual(result.missing, [])
+	assert.deepEqual(result.nativePlugins[0].bundle.libraries, [library])
+})
+
+test('包含原生 UTS 源码但没有已编译库的 uni_module 不会误判为可集成', (t) => {
+	const project = fixture(t)
+	const resources = join(project, 'unpackage/resources/__UNI__test')
+	const source = join(
+		project,
+		'unpackage/resources/uni_modules/scan/utssdk/app-android/index.uts'
+	)
+	mkdirSync(join(source, '..'), { recursive: true })
+	writeFileSync(source, 'export function scan() {}')
+	const result = inspectUniAppPlugins(project, { platform: 'android', resources })
+	assert.equal(result.nativeUniModules.length, 1)
+	assert.equal(result.ready, false)
+	assert.ok(result.issues.some((issue) => issue.includes('需要编译适配')))
+})
+
+test('使用项目中已授权的 iOS 原生插件目录', (t) => {
+	const project = fixture(t)
+	const resources = join(project, 'resources')
+	const library = join(project, 'nativeplugins/lemonjk-FileSelect/ios/Select.framework/Select')
+	mkdirSync(join(library, '..'), { recursive: true })
+	writeFileSync(library, 'framework binary')
+	writeFileSync(
+		join(project, 'nativeplugins/lemonjk-FileSelect/package.json'),
+		JSON.stringify({
+			id: 'lemonjk-FileSelect',
+			_dp_nativeplugin: {
+				ios: {
+					plugins: [{ name: 'lemonjk-FileSelect', type: 'module', class: 'FileSelect' }]
+				}
+			}
+		})
+	)
+	const result = inspectUniAppPlugins(project, { platform: 'ios', resources })
+	assert.equal(result.ready, true)
+	assert.equal(
+		result.nativePlugins[0].bundle.root,
+		join(project, 'nativeplugins/lemonjk-FileSelect')
+	)
+})
+
+test('拒绝未知平台及 uni-app x 项目', (t) => {
+	const project = fixture(t)
+	assert.throws(() => inspectUniAppPlugins(project, { platform: 'harmony' }), /android 或 ios/)
+	writeFileSync(join(project, 'manifest.json'), '{"app-android":{}}')
+	assert.throws(() => inspectUniAppPlugins(project, { platform: 'android' }), /缺少 app-plus/)
+})
+
+test('预检只读取当前平台的源码，加密 UTS 提醒不以旧资源为依据', (t) => {
+	const project = fixture(t)
+	const source = {
+		'app-plus': {
+			nativePlugins: {
+				iosOnly: { __plugin_info__: { platforms: 'iOS', isCloud: true } }
+			}
+		}
+	}
+	for (const dir of [
+		'uni_modules/scan/utssdk/app-android',
+		'uni_modules/camera/utssdk/app-ios',
+		'unpackage/resources/uni_modules/old/utssdk/app-android'
+	]) {
+		mkdirSync(join(project, dir), { recursive: true })
+	}
+	writeFileSync(join(project, 'uni_modules/scan/encrypt'), '')
+	const android = previewUniAppPlugins(project, { platform: 'android', source })
+	assert.equal(android.blocked, 0)
+	assert.equal(android.warnings, 1)
+	assert.deepEqual(android.uts, [{ id: 'scan', encrypted: true }])
+	const ios = previewUniAppPlugins(project, { platform: 'ios', source })
+	assert.equal(ios.blocked, 1)
+	assert.equal(ios.plugins[0].cloud, true)
+	assert.deepEqual(ios.uts, [{ id: 'camera', encrypted: false }])
+})
+
+test('导入校验 ID 和注册，副本按项目、AppID、平台及工作目录隔离', (t) => {
+	const project = fixture(t)
+	const id = 'lemonjk-FileSelect'
+	const folder = join(project, 'offline')
+	const workspace = join(project, 'work')
+	const options = { id, folder, workspace, platform: 'android' }
+	mkdirSync(join(folder, 'android'), { recursive: true })
+	writeFileSync(join(folder, 'android/select.aar'), 'library')
+	const entry = { name: 'wrong', type: 'module', class: 'FileSelect' }
+	const pkg = { id: 'wrong', _dp_nativeplugin: { android: { plugins: [entry] } } }
+	const save = () => writeFileSync(join(folder, 'package.json'), JSON.stringify(pkg))
+	save()
+	assert.throws(() => importUniAppPlugin(project, options), /ID 不匹配/)
+	pkg.id = id
+	save()
+	assert.throws(() => importUniAppPlugin(project, options), /同名/)
+	entry.name = id
+	save()
+	assert.throws(() => importUniAppPlugin(project, { ...options, id: 'unused' }), /未声明/)
+	importUniAppPlugin(project, options)
+	assert.throws(() => importUniAppPlugin(project, options), /先移除/)
+	rmSync(folder, { recursive: true })
+	assert.equal(existsSync(join(project, 'nativeplugins')), false)
+	const inspection = inspectUniAppPlugins(project, options)
+	assert.equal(inspection.ready, true)
+	assert.equal(inspection.nativePlugins[0].imported, true)
+	assert.equal(existsSync(inspection.nativePlugins[0].bundle.libraries[0]), true)
+	assert.equal(previewUniAppPlugins(fixture(t), options).blocked, 1)
+	assert.equal(previewUniAppPlugins(project, { ...options, platform: 'ios' }).blocked, 1)
+	assert.equal(previewUniAppPlugins(project, { ...options, workspace: project }).blocked, 1)
+	const source = { 'appid': 'another', 'app-plus': { nativePlugins: { [id]: {} } } }
+	assert.equal(previewUniAppPlugins(project, { ...options, source }).blocked, 1)
+})
