@@ -6,6 +6,7 @@ contextBridge.exposeInMainWorld('taoPackX', {
 	pick: (kind, current) => ipcRenderer.invoke('pick', kind, current),
 	check: (config) => ipcRenderer.invoke('check', config),
 	project: (dir) => ipcRenderer.invoke('project', dir),
+	credentials: (scope, values) => ipcRenderer.invoke('credentials', scope, values),
 	plugins: (options) => ipcRenderer.invoke('plugins', options),
 	openHx: (options) => ipcRenderer.invoke('open-hx', options),
 	reveal: () => ipcRenderer.invoke('reveal'),

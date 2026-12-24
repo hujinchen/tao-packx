@@ -7,29 +7,22 @@ try {
 } catch {
 	saved = {}
 }
-const names = [
-	'project',
-	'platform',
-	'packageName',
-	'bundle',
-	'profile',
-	'icon',
-	'output',
-	'home',
-	'ide',
-	'alias',
-	'store'
-]
+const names = ['packageName', 'bundle', 'profile', 'icon', 'output', 'alias', 'store']
+const projects = saved.projects || {}
+let projectKey, projectPath
+const secrets = {
+	rememberAppkey: ['appkey'],
+	rememberPasswords: ['storePassword', 'keyPassword']
+}
 const sdks = saved.sdks || {}
 const steps = [...document.querySelectorAll('li')]
 let state,
 	running = false,
 	projectData
-for (const name of names) $(name).value = saved[name] ?? defaults[name] ?? ''
+for (const name of ['project', 'home', 'ide']) $(name).value = saved[name] ?? defaults[name] ?? ''
 $('platform').value = saved.platform === 'ios' && defaults.mac ? 'ios' : 'android'
 $('platform').querySelector('[value="ios"]').disabled = !defaults.mac
 if (!defaults.mac) $('platform').querySelector('[value="ios"]').textContent = 'iOS（需 macOS）'
-$('online').checked = saved.online ?? true
 $('version').textContent = 'Tao PackX ' + defaults.version
 let home = $('home').value
 let ide = $('ide').value
@@ -51,9 +44,9 @@ function updatePlatform() {
 	$('reveal').hidden = true
 }
 $('platform').onchange = async () => {
-	$('appkey').value = ''
 	updatePlatform()
-	localStorage.setItem('preferences', JSON.stringify(config()))
+	savePreferences()
+	restoreSecret('rememberAppkey')
 	log((await check()) + '\n')
 }
 updatePlatform()
@@ -61,12 +54,78 @@ function config() {
 	const values = Object.fromEntries(names.map((name) => [name, $(name).value.trim()]))
 	return {
 		...values,
+		project: $('project').value.trim(),
+		platform: $('platform').value,
 		home,
 		ide,
 		online: $('online').checked,
 		projectType: projectData?.projectType || 'uni-app-x',
 		sdks
 	}
+}
+function savePreferences() {
+	const { project, platform, online, ...values } = config()
+	if (projectKey && project === projectPath) {
+		saved.project = project
+		projects[projectKey] = Object.fromEntries(names.map((id) => [id, values[id]]))
+		Object.assign(projects[projectKey], { sign: $('sign').checked, online })
+	}
+	localStorage.setItem(
+		'preferences',
+		JSON.stringify({ project: saved.project, platform, home, ide: saved.ide, sdks, projects })
+	)
+}
+function secretScope(id) {
+	if (!projectKey) return ''
+	if (id === 'rememberAppkey')
+		return projectData.projectType === 'uni-app'
+			? JSON.stringify([projectKey, $('platform').value, id])
+			: ''
+	return $('sign').checked && $('store').value.trim() && $('alias').value.trim()
+		? JSON.stringify([projectKey, id, $('store').value.trim(), $('alias').value.trim()])
+		: ''
+}
+async function restoreSecret(id) {
+	const scope = secretScope(id)
+	const box = $(id)
+	box.checked = false
+	box.disabled = !scope
+	for (const field of secrets[id]) $(field).value = ''
+	if (!scope) return
+	try {
+		const values = await api.credentials(scope)
+		if (scope !== secretScope(id) || !values || secrets[id].some((field) => $(field).value))
+			return
+		for (const field of secrets[id]) $(field).value = values[field]
+		box.checked = true
+	} catch {
+		log('无法读取本机加密配置，请重新填写并勾选记住。\n')
+	}
+}
+async function saveSecret(id) {
+	const scope = secretScope(id)
+	if (!scope) return
+	const remember = $(id).checked
+	const values = Object.fromEntries(secrets[id].map((key) => [key, $(key).value]))
+	try {
+		await api.credentials(scope, remember ? values : null)
+	} catch {
+		if (scope !== secretScope(id)) return
+		$(id).checked = !remember
+		const message = remember
+			? '系统加密保存失败，请手动填写。'
+			: '删除已保存的凭据失败，请重试。'
+		status(message, 'failed')
+		log(message + '\n')
+	}
+}
+function updateSigning() {
+	const own = $('sign').checked
+	$('keys').hidden = $('keys').disabled = !own
+	$('signHint').hidden = projectData?.projectType !== 'uni-app'
+	$('signHint').textContent = own
+		? '请使用申请 AppKey 时登记的证书。打包后可在日志中核对 SHA1。'
+		: '测试签名也要匹配 AppKey。若登记的是自有证书，请切换到「自有签名」，否则应用启动时会报错。'
 }
 function log(text) {
 	const area = $('log')
@@ -269,14 +328,28 @@ async function check() {
 				: '环境就绪，等待开始打包。')
 	)
 }
-async function readProject(changed) {
+async function readProject() {
 	const path = $('project').value.trim()
+	$('start').disabled = true
 	let error
 	const data = await api.project(path).catch((e) => {
 		error = e.message.replace(/^.*?Error: /, '')
 	})
 	if ($('project').value.trim() !== path) return
 	projectData = data
+	projectPath = path
+	projectKey = data ? JSON.stringify([path, data.appid, data.projectType]) : ''
+	const previous =
+		projects[projectKey] || (!saved.projects && saved.project === path ? saved : {})
+	const initial = {
+		packageName: data?.packageName,
+		bundle: data?.bundle,
+		icon: data?.tao ? 'static/image/tao-logo.png' : '',
+		output: defaults.output
+	}
+	for (const id of names) $(id).value = previous[id] ?? initial[id] ?? ''
+	$('online').checked = previous.online ?? true
+	$(previous.sign ? 'sign' : 'test').checked = true
 	if (!saved.ide && (ide === defaults.ide || ide === defaults.hx))
 		ide = data?.projectType === 'uni-app' ? defaults.hx : defaults.ide
 	$('metadata').textContent = data ? [data.name, data.version].filter(Boolean).join(' · ') : ''
@@ -289,17 +362,20 @@ async function readProject(changed) {
 	$('project').setCustomValidity(
 		error || (path && !data ? '请选择包含 manifest.json 的项目目录' : '')
 	)
-	if (changed) {
-		$('packageName').value = data?.packageName || ''
-		$('bundle').value = data?.bundle || ''
-		$('icon').value = data?.tao ? 'static/image/tao-logo.png' : ''
-		$('appkey').value = ''
+	updateSigning()
+	if (data) {
+		saved.projects = projects
+		savePreferences()
 	}
-	const hint = await check()
+	const [hint] = await Promise.all([
+		check(),
+		restoreSecret('rememberAppkey'),
+		restoreSecret('rememberPasswords')
+	])
 	log((error || hint) + '\n')
 }
 $('project').oninput = () => $('project').setCustomValidity('')
-$('project').onchange = () => readProject(true)
+$('project').onchange = readProject
 for (const picker of document.querySelectorAll('.picker')) {
 	const field = picker.querySelector('input')
 	const button = document.createElement('button')
@@ -310,8 +386,7 @@ for (const picker of document.querySelectorAll('.picker')) {
 		const selected = await api.pick(field.id, field.value)
 		if (!selected || selected === field.value) return
 		field.value = selected
-		if (field.id === 'sdk' || field.id === 'ide' || field.id === 'home') await field.onchange()
-		if (field.id === 'project') await readProject(true)
+		field.dispatchEvent(new Event('change', { bubbles: true }))
 		if (field.id === 'home') field.oninput()
 	}
 	picker.append(button)
@@ -319,7 +394,12 @@ for (const picker of document.querySelectorAll('.picker')) {
 function updateClassicFields() {
 	const classic = projectData?.projectType === 'uni-app'
 	$('classicFields').hidden = $('classicFields').disabled = !classic
-	if (!classic) $('appkey').value = ''
+	$('appkeyHint').textContent =
+		$('platform').value === 'ios'
+			? '请核对申请 AppKey 时登记的 AppID 和 Bundle ID。'
+			: 'AppID ' +
+				(projectData?.appid || '未填写') +
+				'、Android 包名和签名证书 SHA1 必须与申请 AppKey 时登记的信息一致。'
 	$('sdk').value = ''
 }
 $('downloadSdk').onclick = () => api.downloadSdk($('platform').value)
@@ -330,7 +410,7 @@ $('sdk').onchange = async () => {
 	const key = state.builder ? target + '@' + state.builder.version : target
 	sdks[key] = $('sdk').value.trim()
 	if (state.builder) delete sdks[target]
-	localStorage.setItem('preferences', JSON.stringify(config()))
+	savePreferences()
 	log((await check()) + '\n')
 }
 $('preferences').onclick = () => {
@@ -364,7 +444,7 @@ async function saveEnvironment() {
 	ide = $('ide').value.trim()
 	saved.ide = ide
 	$('environment').close()
-	localStorage.setItem('preferences', JSON.stringify(config()))
+	savePreferences()
 	log((await check()) + '\n')
 }
 $('options').onsubmit = (event) => {
@@ -376,11 +456,17 @@ $('install').onclick = async () => {
 	await saveEnvironment()
 	await run('setup')
 }
-$('form').onchange = (event) => {
-	if (event.target.name !== 'sign') return
-	const own = $('sign').checked
-	$('keys').hidden = $('keys').disabled = !own
-	if (!own) $('storePassword').value = $('keyPassword').value = ''
+$('form').oninput = ({ target }) => {
+	if (names.includes(target.id)) savePreferences()
+}
+$('form').onchange = ({ target }) => {
+	const { id } = target
+	if (target.name === 'sign') updateSigning()
+	if (target.name === 'sign' || id === 'online' || names.includes(id)) savePreferences()
+	if (target.name === 'sign' || id === 'store' || id === 'alias')
+		restoreSecret('rememberPasswords')
+	for (const [box, fields] of Object.entries(secrets))
+		if (id === box || ($(box).checked && fields.includes(id))) void saveSecret(box)
 }
 $('sign').onchange = () =>
 	requestAnimationFrame(() => ($('fields').scrollTop = $('fields').scrollHeight))
@@ -418,14 +504,14 @@ async function run(action) {
 	running = true
 	const setup = action === 'setup'
 	const values = config()
-	localStorage.setItem('preferences', JSON.stringify(values))
+	savePreferences()
 	if (values.projectType === 'uni-app') {
 		values.sdk = state.sdk
 		if (!setup) {
 			values.allowMissingPlugins = state.allowMissing
 			$('allowMissingPlugins').checked = false
 			values.appkey = $('appkey').value.trim()
-			$('appkey').value = ''
+			if (!$('rememberAppkey').checked) $('appkey').value = ''
 		}
 	}
 	if (!setup && values.platform === 'android' && $('sign').checked) {
@@ -434,7 +520,7 @@ async function run(action) {
 			storePassword: $('storePassword').value,
 			keyPassword: $('keyPassword').value
 		})
-		$('storePassword').value = $('keyPassword').value = ''
+		if (!$('rememberPasswords').checked) $('storePassword').value = $('keyPassword').value = ''
 	}
 	$('reveal').hidden = true
 	$('start').disabled = $('fields').disabled = $('preferences').disabled = true
@@ -453,6 +539,7 @@ async function run(action) {
 	tick()
 	const clock = setInterval(tick, 1000)
 	try {
+		await Promise.all(Object.keys(secrets).map(saveSecret))
 		const result = await api.run(action, values)
 		if (result.ok) {
 			status(
@@ -484,4 +571,4 @@ async function run(action) {
 		if (setup && state.error) log(hint + '\n')
 	}
 }
-await readProject(false)
+await readProject()

@@ -14,7 +14,7 @@ uni-app x Vapor 项目支持 HBuilder V 和 HBuilderX。普通 uni-app Vue2/Vue3
 
 | 想生成的文件 | 可以用的电脑                            | 还需要准备什么                                                                                                                                 |
 | ------------ | --------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------- |
-| Android APK  | Windows x64 或 Mac（Intel、Apple 芯片） | 测试时可直接用工具生成的签名。首次安装工具链约下载 900 MB                                                                                      |
+| Android APK  | Windows x64 或 Mac（Intel、Apple 芯片） | 普通 uni-app 的测试签名也要与 AppKey 匹配。首次安装工具链约下载 900 MB                                                                         |
 | iOS IPA      | Mac                                     | 打开完整的 Xcode 完成首次配置，安装 iOS 平台组件。钥匙串中要有带私钥的证书，还要准备匹配的 `.mobileprovision` 描述文件。首次下载 SDK 约 742 MB |
 
 ## 用桌面版打包
@@ -30,11 +30,15 @@ npm start
 2. 选择项目根目录，核对自动填入的包名或 Bundle ID。普通 uni-app 会自动预检插件，在「管理插件」中处理阻断项。按需选择图标和输出目录。
 3. 打开「环境设置」，按项目类型选择 HBuilder V 或 HBuilderX 安装目录，Mac 选择整个 `.app`。工作目录可用默认值。普通 uni-app 本地打包还要选择对应的传统离线 SDK 并填写 DCloud AppKey。按界面提示安装工具链。
 4. 按所选平台配置签名。
-    - **Android** 可以直接选「测试签名」。用自有签名时，选择签名文件，填写别名和两个密码。桌面版不保存密码。首次打包请勾选「允许 Gradle 联网下载依赖」。
+    - **Android** 普通 uni-app 需使用与 DCloud AppKey 绑定的签名，测试签名也要匹配。用自有签名时，选择签名文件，填写别名和两个密码。首次打包请勾选「允许 Gradle 联网下载依赖」。
     - **iOS** 选择描述文件，确认它与 Bundle ID、证书和应用能力匹配。工具会自动识别分发方式。
 5. 点击「开始打包」。成功后点「查看 APK」或「查看 IPA」即可定位文件。
 
 **成品在哪？** 用 `npm start` 启动时默认放在仓库的 `output/`。用安装版时默认放在系统下载目录的 `Tao PackX` 文件夹。手动选过输出目录后，以界面显示的路径为准。
+
+**哪些设置会保留？** 桌面版自动记住上次选择的项目和平台，按项目目录、AppID 和项目类型保存包名、签名方式、证书路径、别名、联网选项、图标、输出目录、Bundle ID 和描述文件路径。风险打包每次都要重新勾选。
+
+AppKey 和签名密码默认只用于本次打包。个人电脑可分别勾选「使用系统加密记住」，加密后保存在当前用户的应用数据目录。AppKey 按项目和平台区分，两个密码还会区分签名文件和别名。Linux 需要 GNOME Keyring 或 KDE Wallet。取消勾选会删除当前对应的保存记录。共用系统账号时请勿勾选。
 
 ## 用命令行打包
 
@@ -135,6 +139,8 @@ node packx.mjs /path/to/project --check-plugins --platform ios
 
 ## 开发和排查
 
+- 普通 uni-app Android 启动时提示「未配置appkey或配置错误」，请将打包日志中的 AppID、包名和签名证书 SHA1 与 [DCloud AppKey 申请信息](https://nativesupport.dcloud.net.cn/AppDocs/usesdk/appkey.html) 逐项核对。APK 校验只能确认写入了所填的 AppKey，无法验证后台绑定关系。切换签名后，Android 通常不允许直接覆盖安装同包名的应用，卸载前请先备份数据。
+- 普通 uni-app Android 使用 `useLegacyPackaging = true`，安装时解压 Weex 原生库。旧包启动白屏时，请用更新后的工具重新打包。风险包仍需检查启动时是否调用了缺失的插件。
 - Android 打包提示找不到 `lib/jvm.cfg` 时，在「环境设置」点击「安装工具链」或「检查工具链」，也可运行 `node setup.mjs`。工具会校验缓存的安装包，重新解压缺少关键文件的 JDK 或 Gradle，无需删除整个 `.local/`。
 - 工作目录的 `.local/` 保存工具链、缓存、测试密钥和构建记录。Android 签名报告在 `.local/build/<包名>/<test 或 signed>/signature.log`，iOS 工程和归档在 `.local/build/ios/<Bundle ID>/`。这些文件可能含密钥和第三方配置，请勿公开。
 - 执行 `npm ci` 后可运行 `npm test` 和 `npm run format:check`。桌面测试需要图形界面。打包成功后仍需在目标设备上验证启动、权限和第三方服务。
@@ -162,6 +168,6 @@ node setup.mjs --project-type uni-app --sdk "D:\DCloud\Android-SDK"
 node packx.mjs "D:\App\demo" --sdk "D:\DCloud\Android-SDK" --appkey "你的 DCloud AppKey" --online
 ```
 
-普通 uni-app iOS 需要在 Mac 上执行，并把 `--sdk` 换成 iOS 离线 SDK 的 `SDK` 子目录。环境检查命令为 `node setup.mjs --platform ios --project-type uni-app --sdk "/path/to/iOS-SDK-root/SDK"`。AppKey 只在本次进程中使用，桌面端不会写入 `localStorage` 或配置文件。
+普通 uni-app iOS 需要在 Mac 上执行，并把 `--sdk` 换成 iOS 离线 SDK 的 `SDK` 子目录。环境检查命令为 `node setup.mjs --platform ios --project-type uni-app --sdk "/path/to/iOS-SDK-root/SDK"`。命令行不会记住 AppKey。
 
 使用第三方原生插件时，请按上文「普通 uni-app 插件预检和离线包管理」准备已授权的插件。Tao PackX 不代为登录、购买或下载私有插件。

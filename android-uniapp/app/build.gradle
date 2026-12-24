@@ -81,7 +81,11 @@ android {
     androidResources {
         ignoreAssetsPattern = '!.svn:!.git:.*:!CVS:!thumbs.db:!picasa.ini:!*.scc:*~'
     }
-    packaging.jniLibs.pickFirsts += ['lib/*/libc++_shared.so']
+    packaging.jniLibs {
+        // uniapp-v8 需要安装时解压 Weex 原生库，供 JS 引擎按路径加载。
+        useLegacyPackaging = true
+        pickFirsts += ['lib/*/libc++_shared.so']
+    }
 }
 
 tasks.named('preBuild') { dependsOn syncAssets, syncIcon }

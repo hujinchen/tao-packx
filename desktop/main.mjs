@@ -1,7 +1,8 @@
-import { app, BrowserWindow, dialog, ipcMain, shell, Menu } from 'electron'
+import { app, BrowserWindow, dialog, ipcMain, shell, Menu, safeStorage } from 'electron'
+import { createHash } from 'node:crypto'
 import { spawn, execFile } from 'node:child_process'
 import { promisify } from 'node:util'
-import { existsSync } from 'node:fs'
+import { existsSync, readFileSync, writeFileSync, rmSync } from 'node:fs'
 import { join, resolve, isAbsolute } from 'node:path'
 import { pathToFileURL } from 'node:url'
 
@@ -136,7 +137,30 @@ ipcMain.handle(
 
 ipcMain.handle('project', async (_, dir) => {
 	if (!isAbsolute(dir) || !existsSync(join(dir, 'manifest.json'))) return null
-	return (await project).projectInfo(dir)
+	const { projectInfo, projectManifest } = await project
+	const source = projectManifest(dir)
+	return { ...projectInfo(dir, source), appid: source.appid }
+})
+
+ipcMain.handle('credentials', async (_, scope, values) => {
+	const id = createHash('sha256').update(scope).digest('hex')
+	const file = join(app.getPath('userData'), 'credentials-' + id)
+	if (values === null) {
+		rmSync(file, { force: true })
+		return
+	}
+	if (process.platform === 'linux' && safeStorage.getSelectedStorageBackend() === 'basic_text')
+		throw new Error('Linux 系统没有可用的加密凭据库，请使用 GNOME Keyring 或 KDE Wallet。')
+	if (!values && !existsSync(file)) return null
+	if (!(await safeStorage.isAsyncEncryptionAvailable()))
+		throw new Error('系统加密不可用，请手动填写，凭据不会以明文保存。')
+	if (values) {
+		const encrypted = await safeStorage.encryptStringAsync(JSON.stringify(values))
+		writeFileSync(file, encrypted, { mode: 0o600 })
+		return
+	}
+	const { result } = await safeStorage.decryptStringAsync(readFileSync(file))
+	return JSON.parse(result)
 })
 
 ipcMain.handle('plugins', async (_, { project, home, platform, id, action }) => {

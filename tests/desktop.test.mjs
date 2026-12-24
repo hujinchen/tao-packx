@@ -4,6 +4,8 @@ import {
 	cpSync,
 	existsSync,
 	mkdtempSync,
+	readFileSync,
+	readdirSync,
 	mkdirSync,
 	renameSync,
 	writeFileSync,
@@ -315,4 +317,76 @@ test('普通项目可在配置 SDK 前管理插件，切换 Vapor 隐藏入口�
 	await page.waitForSelector('#projectType:has-text("Vapor")')
 	assert.equal(await page.isVisible('#pluginCheck'), false)
 	assert.equal(await page.inputValue('#appkey'), '')
+})
+
+test('按项目恢复打包选项，凭据可选加密保存并可忘记', async (t) => {
+	const temp = mkdtempSync(join(tmpdir(), 'tao-packx-remember-'))
+	const first = join(temp, 'first')
+	const second = join(temp, 'second')
+	for (const dir of [first, second]) {
+		mkdirSync(dir)
+		writeFileSync(join(dir, 'manifest.json'), '{"appid":"__UNI__DEMO","app-plus":{}}')
+	}
+	const app = await _electron.launch({
+		args: ['.', '--user-data-dir=' + join(temp, 'profile')],
+		env: { ...process.env, HBUILDER_PATH: join(temp, 'missing'), TAO_PACKX_HOME: temp }
+	})
+	t.after(async () => {
+		await app.close()
+		rmSync(temp, { recursive: true, force: true, maxRetries: 3 })
+	})
+	const page = await app.firstWindow()
+	page.setDefaultTimeout(6000)
+	await page.waitForSelector('#health.missing')
+	async function choose(path) {
+		await page.fill('#project', path)
+		await page.keyboard.press('Tab')
+		await page.waitForFunction(
+			(dir) => JSON.parse(localStorage.preferences || '{}').project === dir,
+			path
+		)
+	}
+	await choose(first)
+	assert.match(await page.innerText('#appkeyHint'), /__UNI__DEMO.*包名.*SHA1/)
+	assert.match(await page.innerText('#signHint'), /测试签名/)
+	await page.fill('#appkey', 'secret-appkey')
+	await page.check('#rememberAppkey')
+	await page.click('#sign')
+	await page.fill('#store', 'demo.jks')
+	await page.fill('#alias', 'release')
+	await page.fill('#storePassword', 'secret-store')
+	await page.fill('#keyPassword', 'secret-key')
+	await page.check('#rememberPasswords')
+	await page.uncheck('#online')
+	await page.fill('#output', join(temp, 'custom'))
+	await page.fill('#packageName', 'com.example.first')
+	await choose(second)
+	assert.equal(await page.isChecked('#test'), true)
+	assert.equal(await page.inputValue('#appkey'), '')
+	assert.equal(await page.inputValue('#store'), '')
+	assert.equal(await page.inputValue('#keyPassword'), '')
+	await choose(first)
+	await page.reload()
+	await page.waitForFunction(() => document.getElementById('rememberPasswords').checked)
+	assert.equal(await page.isChecked('#sign'), true)
+	assert.equal(await page.isChecked('#online'), false)
+	assert.equal(await page.inputValue('#packageName'), 'com.example.first')
+	assert.equal(await page.inputValue('#output'), join(temp, 'custom'))
+	assert.equal(await page.inputValue('#appkey'), 'secret-appkey')
+	assert.equal(await page.inputValue('#storePassword'), 'secret-store')
+	assert.equal(await page.inputValue('#keyPassword'), 'secret-key')
+	assert.doesNotMatch(await page.evaluate(() => JSON.stringify(localStorage)), /secret-/)
+	const profile = await app.evaluate(({ app }) => app.getPath('userData'))
+	const files = () => readdirSync(profile).filter((n) => n.startsWith('credentials-'))
+	assert.equal(files().length, 2)
+	for (const name of files())
+		assert.equal(readFileSync(join(profile, name)).includes('secret-'), false)
+	await page.uncheck('#rememberAppkey')
+	await page.uncheck('#rememberPasswords')
+	await page.reload()
+	await page.waitForSelector('#health.missing')
+	assert.equal(files().length, 0)
+	assert.equal(await page.inputValue('#appkey'), '')
+	assert.equal(await page.inputValue('#keyPassword'), '')
+	assert.equal(await page.isChecked('#sign'), true)
 })

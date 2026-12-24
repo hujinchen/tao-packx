@@ -4,7 +4,7 @@ import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'nod
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import AdmZip from 'adm-zip'
-import { prepareUniAndroid } from '../android-uniapp/native.mjs'
+import { prepareUniAndroid, verifyUniApk } from '../android-uniapp/native.mjs'
 import { builder, host } from '../platform.mjs'
 import { projectInfo, projectManifest, sdkDirectory, sdkVersion, uniAppSdk } from '../project.mjs'
 
@@ -38,6 +38,12 @@ test('识别普通 uni-app、JSONC manifest 和两种开发工具', (t) => {
 	put(join(hx, 'cli.exe'))
 	assert.equal(builder(hx, host('win32'), 'uni-app').kind, 'HBuilderX')
 	assert.throws(() => builder(hv, host('win32'), 'uni-app'), /普通 uni-app 请使用 HBuilderX/)
+})
+
+test('普通 uni-app APK 禁止解压原生库时提示启动白屏风险', () => {
+	const xmltree =
+		'E: application (line=87)\n  A: android:extractNativeLibs(0x010104ea)=(type 0x12)0x0'
+	assert.throws(() => verifyUniApk({ xmltree }), /uniapp-v8.*白屏.*useLegacyPackaging/)
 })
 
 test('传统 Android 和 iOS SDK 必须是完整且匹配的版本', (t) => {
@@ -108,7 +114,7 @@ test('Android 一键登录缺少 ID 时给出配置教程，按提示填写后�
 	assert.throws(
 		() => prepareUniAndroid(args),
 		({ message }) => {
-			assert.match(message, /dev\.dcloud\.net\.cn.*一键登录 → 基础配置/s)
+			assert.match(message, /dev\.dcloud\.net\.cn.*一键登录 → 应用管理/s)
 			assert.ok(message.includes(path))
 			assert.match(message, /重新打包/)
 			assert.deepEqual(JSON.parse(message.split('\n').at(-1)), { GY_APP_ID: '' })

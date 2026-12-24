@@ -227,6 +227,8 @@ export function prepareUniAndroid({
 }
 
 export function verifyUniApk({ apk, badging, manifest, packageName, native, appkey, xmltree }) {
+	if (/android:extractNativeLibs\([^)]*\)=\(type 0x12\)0x0\b/.test(xmltree))
+		throw new Error('APK 禁用了解压原生库，uniapp-v8 可能启动白屏，请检查 useLegacyPackaging')
 	const zip = new AdmZip(apk)
 	const base = 'assets/apps/' + manifest.id + '/www/'
 	const key = xmltree

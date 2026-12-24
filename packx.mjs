@@ -248,7 +248,14 @@ async function main() {
 	if (!classic) verifyRegistration(nativeDir, native.plugins)
 	const report = run(
 		java,
-		['-jar', join(tools, 'lib/apksigner.jar'), 'verify', '--verbose', apk],
+		[
+			'-jar',
+			join(tools, 'lib/apksigner.jar'),
+			'verify',
+			'--verbose',
+			...(classic ? ['--print-certs'] : []),
+			apk
+		],
 		{
 			stdio: ['ignore', 'pipe', 'inherit']
 		}
@@ -256,7 +263,22 @@ async function main() {
 	const log = join(build, 'signature.log')
 	writeFileSync(log, report)
 	const warnings = report.match(/^WARNING: META-INF\/.*not protected by signature.*$/gm) ?? []
-	console.log(report.replace(/^WARNING: META-INF\/.*not protected by signature.*$/gm, '').trim())
+	console.log(
+		report
+			.replace(/^(WARNING: META-INF\/.*not protected by signature.*|Signer #.*)$/gm, '')
+			.trim()
+	)
+	if (classic) {
+		const sha1 = report.match(/Signer #1 certificate SHA-1 digest: ([\da-f]+)/i)?.[1]
+		if (sha1)
+			console.log(
+				'请核对 DCloud AppKey 绑定信息',
+				manifest.id,
+				packageName,
+				'证书 SHA1',
+				sha1.toUpperCase().match(/../g).join(':')
+			)
+	}
 	if (warnings.length)
 		console.warn('v1 签名未覆盖 ' + warnings.length + ' 个 META-INF 元数据条目，详见 ' + log)
 	run(zipalign, ['-c', '-P', '16', '4', apk])

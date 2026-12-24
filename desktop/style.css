@@ -194,7 +194,9 @@ time {
 	margin-left: auto;
 	border: 1px solid var(--line);
 	border-radius: 7px;
-	padding: 5px 9px;
+	padding: 5px 32px 5px 9px;
+	appearance: none;
+	background: url("platform-arrow.svg") no-repeat right 11px center;
 	font-size: 14px;
 }
 .hint {
@@ -314,6 +316,17 @@ input:not([type='radio'], [type='checkbox']):focus,
 	color: #535965;
 	margin-bottom: 5px;
 	font-size: 13px;
+}
+.remember {
+	margin-top: 9px;
+}
+#appkeyHint,
+#signHint {
+	line-height: 1.6;
+	overflow-wrap: anywhere;
+}
+#signHint {
+	color: #96500b;
 }
 .online input {
 	accent-color: var(--accent);

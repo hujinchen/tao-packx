@@ -82,6 +82,7 @@
 							<div class="picker">
 								<input id="sdk" placeholder="选择与 HBuilderX 完全匹配的解压目录" />
 							</div>
+							<p id="sdkHint" class="hint"></p>
 							<div class="sdk-label">
 								<label for="appkey">DCloud AppKey</label>
 								<button type="button" id="appKeyHelp">如何获取</button>
@@ -91,9 +92,14 @@
 								required
 								type="password"
 								autocomplete="off"
-								placeholder="仅本次打包使用，不会保存"
+								placeholder="填写当前应用的离线打包 AppKey"
+								aria-describedby="appkeyHint"
 							/>
-							<p id="sdkHint" class="hint"></p>
+							<p id="appkeyHint" class="hint"></p>
+							<label class="online remember">
+								<input id="rememberAppkey" type="checkbox" />
+								记住此项目的 AppKey
+							</label>
 						</fieldset>
 						<fieldset id="androidPackage">
 							<label for="packageName">Android 包名</label>
@@ -148,11 +154,9 @@
 									自有签名
 								</label>
 							</div>
+							<p id="signHint" class="hint" hidden></p>
 							<fieldset id="keys" hidden disabled>
-								<label for="store">
-									签名文件
-									<small>密码仅用于本次打包</small>
-								</label>
+								<label for="store">签名文件</label>
 								<div class="picker">
 									<input id="store" placeholder="选择签名文件" required />
 								</div>
@@ -178,6 +182,10 @@
 										/>
 									</div>
 								</div>
+								<label class="online remember">
+									<input id="rememberPasswords" type="checkbox" />
+									记住此签名的两个密码
+								</label>
 							</fieldset>
 							<label class="online">
 								<input id="online" type="checkbox" />

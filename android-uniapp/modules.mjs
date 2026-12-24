@@ -134,7 +134,7 @@ export function androidModules({
 						[
 							'一键登录缺少离线应用 ID（GY_APP_ID）。',
 							'1. 登录 DCloud 开发者中心 https://dev.dcloud.net.cn/',
-							'   在「一键登录 → 基础配置」复制当前应用的「一键登录应用ID（离线打包使用）」。',
+							'   在「一键登录 → 应用管理」复制当前应用的「一键登录应用ID（离线打包使用）」。',
 							'2. 新建或打开以下文件，已有配置请保留。',
 							placeholdersPath,
 							'3. 将复制的 ID 填入空引号内，保存后重新打包。',
