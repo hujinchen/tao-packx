@@ -3,7 +3,7 @@ import { basename, dirname, join, resolve } from 'node:path'
 import { parse } from 'jsonc-parser'
 
 export const sdkVersion = '5.38.2026112503-alpha'
-export const hbuilderVersions = [sdkVersion, '5.39.2026120809']
+export const runtimeVersion = (version) => version.split('.').slice(0, 2).join('.')
 
 export function projectManifest(dir) {
 	const errors = []
@@ -60,7 +60,8 @@ export function readExport(
 	project,
 	start,
 	platform = 'android',
-	source = projectManifest(project)
+	source = projectManifest(project),
+	version = sdkVersion
 ) {
 	const label = platform === 'ios' ? 'iOS' : 'Android'
 	const dir = join(project, 'unpackage/resources/app-' + platform)
@@ -79,11 +80,18 @@ export function readExport(
 	const x = m['uni-app-x']
 	if (
 		!x?.vapor ||
-		x.compilerVersion !== '5.38' ||
+		x.compilerVersion !== runtimeVersion(version) ||
 		!existsSync(join(www, 'bytes')) ||
 		!existsSync(join(www, 'app-service.js'))
 	)
-		throw new Error('当前模板仅支持 uni-app x 5.38 ' + label + ' Vapor 字节码项目')
+		throw new Error(
+			'请使用 ' +
+				version +
+				' 重新导出 ' +
+				label +
+				' Vapor 字节码，当前编译器版本为 ' +
+				(x?.compilerVersion || '未知')
+		)
 	return { resources, manifest: m }
 }
 
@@ -108,7 +116,7 @@ export function readUniAppExport(project, start, sourceManifest, version = sdkVe
 	checkVersion(sourceManifest, manifest)
 	if (manifest['uni-app-x']) throw new Error('导出的资源类型为 uni-app x，请检查所选项目')
 	const compiler = manifest.plus?.['uni-app']?.compilerVersion
-	if (compiler !== version.split('.').slice(0, 2).join('.'))
+	if (compiler !== runtimeVersion(version))
 		throw new Error(
 			'普通 uni-app 导出资源的编译器版本 ' +
 				(compiler || '未知') +
@@ -159,7 +167,7 @@ export function uniAppSdk(path, target, version) {
 		metadata.match(build)?.[0] ??
 		basename(root).match(build)?.[0] ??
 		basename(dirname(root)).match(build)?.[0] ??
-		(archive && hbuilderVersions.find((v) => v.startsWith(archive[1] + '.' + archive[2])))
+		(archive && version.startsWith(archive[1] + '.' + archive[2]) && version)
 	if (!detected)
 		throw new Error(
 			'无法识别离线 SDK 版本，请保留官方 Readme，或在解压目录名中标注完整版本号 ' + version

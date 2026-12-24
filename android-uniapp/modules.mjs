@@ -105,6 +105,12 @@ export function androidModules({
 					throw new Error('普通 uni-app Android 尚未适配定位服务 ' + key)
 			continue
 		}
+		if (name === 'Record') {
+			register(features, 'feature', 'Audio', 'io.dcloud.feature.audio.AudioFeatureImpl')
+			include('audio-mp3aac-release')
+			allow('RECORD_AUDIO')
+			continue
+		}
 		if (name === 'UniNView') continue
 		if (!Object.hasOwn(names, name)) throw new Error('普通 uni-app Android 未适配模块 ' + name)
 		const feature = register(features, 'feature', name, names[name])

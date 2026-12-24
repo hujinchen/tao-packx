@@ -558,7 +558,7 @@ dialog p {
 	align-items: baseline;
 	justify-content: space-between;
 }
-#downloadSdk {
+.sdk-label button {
 	color: #245ac1;
 	font-size: 12px;
 	padding: 3px 6px;
@@ -633,6 +633,17 @@ dialog p {
 #pluginDialog .buttons {
 	justify-content: space-between;
 	margin-top: 16px;
+}
+#allowMissingPlugins {
+	accent-color: var(--accent);
+}
+.risk-option {
+	margin: 14px 0 0;
+	cursor: pointer;
+}
+.risk-warning {
+	color: #a34a12;
+	font-size: 12px;
 }
 #openHx {
 	border: 1px solid var(--line);

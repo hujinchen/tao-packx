@@ -82,7 +82,10 @@
 							<div class="picker">
 								<input id="sdk" placeholder="选择与 HBuilderX 完全匹配的解压目录" />
 							</div>
-							<label for="appkey">DCloud AppKey</label>
+							<div class="sdk-label">
+								<label for="appkey">DCloud AppKey</label>
+								<button type="button" id="appKeyHelp">如何获取</button>
+							</div>
 							<input
 								id="appkey"
 								required
@@ -246,6 +249,13 @@
 					App-云打包」，核对账号和插件授权后自行提交。Tao PackX 只打开项目，不会上传。
 				</p>
 			</div>
+			<label class="risk-option" for="allowMissingPlugins">
+				<input id="allowMissingPlugins" type="checkbox" />
+				风险打包（本次跳过缺少原生实现的插件）
+			</label>
+			<p class="risk-warning">
+				仅供测试。调用缺失插件可能导致功能失效、页面报错或应用启动失败。
+			</p>
 			<p id="pluginFeedback" role="status"></p>
 			<div class="buttons">
 				<button id="openHx">用 HBuilderX 打开项目</button>

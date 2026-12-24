@@ -10,6 +10,7 @@ extraResources:
           - packx.mjs
           - setup.mjs
           - platform.mjs
+          - vapor-sdk.mjs
           - project.mjs
           - native.mjs
           - modules.mjs

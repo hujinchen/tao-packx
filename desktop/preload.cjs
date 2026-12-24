@@ -1,6 +1,7 @@
 const { contextBridge, ipcRenderer } = require('electron')
 contextBridge.exposeInMainWorld('taoPackX', {
 	downloadSdk: (target) => ipcRenderer.invoke('sdk-download', target),
+	openAppKeyHelp: () => ipcRenderer.invoke('appkey-help'),
 	defaults: () => ipcRenderer.invoke('defaults'),
 	pick: (kind, current) => ipcRenderer.invoke('pick', kind, current),
 	check: (config) => ipcRenderer.invoke('check', config),

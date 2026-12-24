@@ -34,6 +34,7 @@ export function prepareUniAndroid({
 	sdk,
 	dir,
 	workspace,
+	allowMissingPlugins = false,
 	packageName,
 	source = projectManifest(project)
 }) {
@@ -43,8 +44,16 @@ export function prepareUniAndroid({
 		source,
 		workspace
 	})
-	if (!inspection.ready) throw new Error(inspection.issues.join('\n'))
-	const { nativeUniModules: uts, nativePlugins: plugins } = inspection
+	const skipped = inspection.issues.filter(
+		(issue) =>
+			inspection.nativePlugins.some((plugin) => plugin.issue === issue && plugin.skippable) ||
+			inspection.nativeUniModules.some((module) => module.issue === issue && module.skippable)
+	)
+	const hard = inspection.issues.filter((issue) => !skipped.includes(issue))
+	if (hard.length || (inspection.issues.length && !allowMissingPlugins))
+		throw new Error(inspection.issues.join('\n'))
+	const uts = inspection.nativeUniModules.filter((module) => !skipped.includes(module.issue))
+	const plugins = inspection.nativePlugins.filter((plugin) => plugin.bundle)
 	const plus = source['app-plus'] ?? {}
 	const config = plus.distribute?.android ?? {}
 	const nativeDir = join(project, 'nativeResources/android')
@@ -211,6 +220,7 @@ export function prepareUniAndroid({
 	plan.libraries = [...binaries.values()]
 	plan.maven = [...new Set(plan.maven)]
 	writeFileSync(join(dir, 'native.json'), JSON.stringify(plan))
+	plan.skippedPlugins = skipped
 	return plan
 }
 

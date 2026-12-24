@@ -8,7 +8,7 @@ uni-app x Vapor 项目支持 HBuilder V 和 HBuilderX。普通 uni-app Vue2/Vue3
 
 ## 打包前准备
 
-1. 从源码运行需要 Node.js 22.13 及以上版本，安装版已包含运行引擎。Vapor 项目安装 [HBuilder V](https://www.dcloud.io/hbuilderv.html) 或 HBuilderX **`5.38.2026112503-alpha`**。普通 uni-app 项目必须使用 HBuilderX。工具会检查完整版本号。
+1. 从源码运行需要 Node.js 22.13 及以上版本，安装版已包含运行引擎。Vapor 项目可用 [HBuilder V](https://www.dcloud.io/hbuilderv.html) 或 HBuilderX，普通 uni-app 项目使用 HBuilderX。已有 HBuilderX 5.39 正式版可直接选择，无需另装 5.38 Alpha。
 2. 给要打包的项目装好依赖，确认项目根目录里有 `manifest.json`。
 3. 按目标平台准备环境，只需安装对应平台的工具链。
 
@@ -40,7 +40,13 @@ npm start
 
 以下命令也在 Tao PackX 仓库根目录运行。只用命令行时先执行一次 `npm ci --omit=dev`，已执行过 `npm ci` 可跳过。把示例路径换成自己的路径。
 
-HBuilder V 默认位于 Windows 的 `D:\HBuilderV-Alpha` 或 Mac 的 `/Applications/HBuilderV-Alpha.app`。HBuilderX 默认位于 `D:\HBuilderX-Alpha`。装在其他位置时，桌面端可选择目录，命令行设置通用环境变量 `HBUILDER_PATH`，旧变量 `HBUILDERV_PATH` 仍兼容。
+Tao PackX 会在 Windows 常用安装目录和 PATH、Mac 的应用程序目录查找 HBuilder V 和 HBuilderX。安装了多份时，在「环境设置」选择要用的目录。命令行可用 PowerShell 设置 `$env:HBUILDER_PATH = 'D:\HBuilderX'`，Mac 可用 `export HBUILDER_PATH=/Applications/HBuilderX.app`。旧变量 `HBUILDERV_PATH` 仍兼容。若 CLI 提示正在运行的 HBuilderX 与所选目录不符，请保存工作并退出另一版本再重试。
+
+### 开发工具升级与 SDK 匹配
+
+- **Vapor** 根据 HBuilderX 的完整版本号或 HBuilder V 内置的 HBuilderX 版本选择 SDK。在安装工具链或打包时，先查本地缓存。5.38 Alpha（`5.38.2026112503-alpha`）和 5.39 正式版（`5.39.2026120809`）内置官方地址和 SHA-256 校验值。其他版本从 DCloud [Android](https://doc.dcloud.net.cn/uni-app-x/native/download/android.html) 或 [iOS](https://doc.dcloud.net.cn/uni-app-x/native/download/ios.html) 下载页查找对应版本的蒸汽模式直链，首次下载后记录 SHA-256 用于后续缓存校验。
+- **缓存** 新版 SDK 保存在工作目录的 `.local/vapor-sdk/<平台>/<完整版本>/`，已安装的 5.38 旧目录仍可直接使用。升级后首次下载需要联网，`--online` 只控制 Gradle 依赖下载。导出时检查资源编译器版本、AppID 和更新时间。官网缺少精确匹配的直链、CLI 不支持目标平台或原生工程不兼容时会停止，不跨版本混用。
+- **普通 uni-app** 仍需手动下载传统离线 SDK。桌面端按平台和完整版本记住所选路径。默认目录为 `.local/uniapp-sdk/android/<完整版本>/` 和 `.local/uniapp-sdk/ios/<完整版本>/SDK/`。切换版本后选择相应的传统 SDK 即可。
 
 ### 打包 APK
 
@@ -114,10 +120,13 @@ node packx.mjs /path/to/project --platform ios \
 - **阻断项**。项目在 `app-plus.nativePlugins` 中声明了当前平台的插件，但缺少离线库或注册配置有误。点击对应的「导入离线包」，选择已授权、已解压的插件目录。该目录应包含 `package.json` 和 `android/` 或 `ios/`。插件 ID、平台、注册信息和原生库检查通过后才会保存。云端购买记录不能代替离线包。
 - **加密 UTS 提醒**。只根据源码目录无法确定插件是否参与本次构建。若 HBuilderX 实际导出的插件缺少 `index.kt` 或 `index.swift`，工具会停止打包。请按作者说明在 `uni_modules/<插件名>/` 安装授权源码版后重新打包。原生离线包导入按钮不适用于 UTS。
 - **云打包**。如插件只支持云端，在「环境设置」中选择 HBuilderX，点击「管理插件 → 用 HBuilderX 打开项目」。在 HBuilderX 中选择「发行 → 原生 App-云打包」，核对账号、授权、签名和费用后自行提交。该入口只打开项目，不自动上传或提交。
+- **风险包**。如果只是暂时验证其他页面，可以在插件管理中勾选「忽略可跳过的缺失原生实现继续打包」，或在命令行加 `--allow-missing-plugins`。默认关闭。工具只会跳过缺少离线库的第三方插件和缺少原生入口的 UTS 插件，插件包注册错误、官方模块不兼容、SDK 缺失等问题仍然停止。风险包文件名带 `-risk`，日志会列出被跳过的插件。
+
+风险包不保证只有对应功能不可用。业务代码调用缺失插件时通常会失败，但插件初始化、页面启动代码或全局混入也可能报错、导致页面退出或应用启动失败。它适合排查布局和其他不依赖插件的功能，不能作为完整验收包。
 
 导入只复制当前平台目录和 `package.json` 到工作目录的 `.local/plugins/`，保留项目源码。副本按项目路径、AppID、平台和插件 ID 隔离，优先于项目的 `nativeplugins/<插件名>/`。更新时先「移除副本」再导入。移除只将工作目录中的副本移至回收站，项目内插件恢复生效。请自行核对插件授权对应的包名、Bundle ID 和签名，预检无法验证授权或真机行为。
 
-命令行可以单独预检，不导出资源、不构建。指定与桌面端相同的 `TAO_PACKX_HOME` 可复用导入的副本。存在阻断项或检查失败时退出码为 1，仅有提醒时为 0。
+命令行可以单独预检，不导出资源、不构建。指定与桌面端相同的 `TAO_PACKX_HOME` 可复用导入的副本。存在阻断项、加密 UTS 提醒或检查失败时退出码为 1，避免把可能缺少原生实现的项目误当成完整可交付包。
 
 ```sh
 node packx.mjs /path/to/project --check-plugins --platform android
@@ -135,12 +144,12 @@ node packx.mjs /path/to/project --check-plugins --platform ios
 
 ## 项目类型和环境依赖
 
-| 项目                    | 导出工具                           | 需要用户准备的额外材料                                                                   | Tao PackX 自动准备                                      |
-| ----------------------- | ---------------------------------- | ---------------------------------------------------------------------------------------- | ------------------------------------------------------- |
-| uni-app x Vapor Android | HBuilder V 或 HBuilderX 5.38 Alpha | Android 签名或测试签名                                                                   | JDK 21、Gradle 9.2.1、Android SDK 36、Vapor Android SDK |
-| uni-app x Vapor iOS     | HBuilder V 或 HBuilderX 5.38 Alpha | Mac、Xcode 26+、证书、描述文件                                                           | Vapor iOS SDK                                           |
-| 普通 uni-app Android    | HBuilderX 5.38 Alpha               | 对应版本的 DCloud Android 离线 SDK、DCloud AppKey、签名                                  | JDK 21、Gradle 8.14.3、Android SDK 36                   |
-| 普通 uni-app iOS        | HBuilderX 5.38 Alpha               | Mac、Xcode 26+、CocoaPods、对应版本的 DCloud iOS 离线 SDK、DCloud AppKey、证书、描述文件 | 工具只校验 SDK 和 Xcode，不下载传统 SDK                 |
+| 项目                    | 导出工具                | 需要用户准备的额外材料                                                                   | Tao PackX 自动准备                                      |
+| ----------------------- | ----------------------- | ---------------------------------------------------------------------------------------- | ------------------------------------------------------- |
+| uni-app x Vapor Android | HBuilder V 或 HBuilderX | Android 签名或测试签名                                                                   | JDK 21、Gradle 9.2.1、Android SDK 36、Vapor Android SDK |
+| uni-app x Vapor iOS     | HBuilder V 或 HBuilderX | Mac、Xcode 26+、证书、描述文件                                                           | Vapor iOS SDK                                           |
+| 普通 uni-app Android    | HBuilderX               | 对应版本的 DCloud Android 离线 SDK、DCloud AppKey、签名                                  | JDK 21、Gradle 8.14.3、Android SDK 36                   |
+| 普通 uni-app iOS        | HBuilderX               | Mac、Xcode 26+、CocoaPods、对应版本的 DCloud iOS 离线 SDK、DCloud AppKey、证书、描述文件 | 工具只校验 SDK、Xcode 和 CocoaPods，不下载传统 SDK      |
 
 普通 uni-app 的 Android 和 iOS 离线 SDK 需要用户从 [DCloud Android 离线 SDK 下载页](https://nativesupport.dcloud.net.cn/AppDocs/download/android.html) 和 [DCloud iOS 离线 SDK 下载页](https://nativesupport.dcloud.net.cn/AppDocs/download/ios.html) 下载并解压。Android 在 Tao PackX 中选择含 `SDK/libs` 的目录。iOS 选择同时含 `HBuilder-Hello`、`SDK` 和 `uniapp.podspec` 的目录，官方压缩包通常是解压目录下的 `SDK` 子目录。5.38 Alpha 对应版本是 `5.38.2026112503-alpha`，官方页面当前通过百度网盘或和彩云提供下载，可能需要登录或提取码，因此 Tao PackX 不代替用户下载、购买或授权。
 

@@ -1,6 +1,6 @@
+import { ensureVaporSdk } from './vapor-sdk.mjs'
 import { createHash } from 'node:crypto'
 import {
-	createReadStream,
 	existsSync,
 	mkdirSync,
 	readdirSync,
@@ -17,9 +17,6 @@ import plist from 'plist'
 import { run, exportApp } from './platform.mjs'
 import { writeProject } from './ios/xcode.mjs'
 
-const sdkFolder = 'uni-app-x-sdk-vapor-ios'
-const archive = 'UniAppXSDK-iOS-Vapor@5.38.zip'
-const sdkHash = 'a7cd52f5d248fce856575bbcaf9a009821cea152f6823658b1ac12b7f1cd5d8b'
 const capture = { stdio: 'pipe' }
 
 export function checkXcode(classic = false) {
@@ -31,53 +28,6 @@ export function checkXcode(classic = false) {
 			throw new Error('普通 uni-app iOS 需要 Xcode 26 及以上版本')
 		run('pod', ['--version'], capture)
 	}
-}
-
-export function iosEnvironment(workspace) {
-	checkXcode()
-	const sdk = join(workspace, '.local/ios-sdk', sdkFolder, 'SDK')
-	return {
-		sdk,
-		ready: ['ExtApiSrc/UTSOC.mm', 'libs/DCloudUniappRuntime.xcframework/Info.plist'].every(
-			(p) => existsSync(join(sdk, p))
-		)
-	}
-}
-
-export async function setupIos(workspace) {
-	const { sdk, ready } = iosEnvironment(workspace)
-	if (ready) return console.log('iOS SDK 已就绪', sdk)
-	const downloads = join(workspace, '.local/downloads')
-	mkdirSync(downloads, { recursive: true })
-	const zip = join(downloads, archive)
-	async function digest() {
-		if (!existsSync(zip)) return ''
-		const hash = createHash('sha256')
-		for await (const chunk of createReadStream(zip)) hash.update(chunk)
-		return hash.digest('hex')
-	}
-	if ((await digest()) !== sdkHash) {
-		console.log('下载 iOS Vapor SDK 5.38，约 742 MB')
-		run('curl', [
-			'-fL',
-			'--retry',
-			'2',
-			'--connect-timeout',
-			'20',
-			'--speed-limit',
-			'1024',
-			'--speed-time',
-			'40',
-			'-o',
-			zip,
-			'https://web-ext-storage.dcloud.net.cn/uni-app-x/sdk/iOS-Vapor/' + archive
-		])
-		if ((await digest()) !== sdkHash) throw new Error('iOS SDK SHA-256 校验失败，已停止解压')
-	}
-	mkdirSync(dirname(dirname(sdk)), { recursive: true })
-	run('unzip', ['-qo', zip, sdkFolder + '/SDK/*', '-d', dirname(dirname(sdk))])
-	if (!iosEnvironment(workspace).ready) throw new Error('iOS SDK 安装不完整')
-	console.log('iOS SDK 已就绪', sdk)
 }
 
 export function signingInfo(profile, bundle, identities, now = Date.now()) {
@@ -198,7 +148,6 @@ export function prepareIos(project, resources, manifest, sdk, dir) {
 		'uniapp-x': {
 			appid: manifest.id,
 			ipatype: 2,
-			uniRuntimeVersion: '5.38',
 			channel: 'appstore',
 			initPrivacyAuthorization: true
 		}
@@ -419,7 +368,7 @@ export function prepareIos(project, resources, manifest, sdk, dir) {
 	})
 	info['uniapp-x'].appid = manifest.id
 	info['uniapp-x'].ipatype = 2
-	info['uniapp-x'].uniRuntimeVersion = '5.38'
+	info['uniapp-x'].uniRuntimeVersion = manifest['uni-app-x'].compilerVersion
 	writeFileSync(join(dir, 'Info.plist'), plist.build(info))
 	writeFileSync(join(dir, 'App.entitlements'), plist.build(entitlements))
 	const targets = []
@@ -503,10 +452,9 @@ export function prepareIos(project, resources, manifest, sdk, dir) {
 	}
 }
 
-export async function buildIos({ project, bundle, profile, icon, workspace }) {
+export async function buildIos({ project, bundle, profile, icon, workspace, tool }) {
 	const begin = Date.now()
-	const { sdk, ready } = iosEnvironment(workspace)
-	if (!ready) throw new Error('请先安装 iOS 工具链：node setup.mjs --platform ios')
+	checkXcode()
 	if (!profile || !existsSync(resolve(profile)))
 		throw new Error('请选择有效的 .mobileprovision 描述文件')
 	const mobile = plist.parse(run('security', ['cms', '-D', '-i', resolve(profile)], capture))
@@ -517,7 +465,8 @@ export async function buildIos({ project, bundle, profile, icon, workspace }) {
 	)
 	if (icon && (!existsSync(icon) || !/\.(png|jpe?g)$/i.test(icon)))
 		throw new Error('请指定存在的 PNG 或 JPEG 图标')
-	const { resources, manifest } = exportApp(project, 'ios')
+	const sdk = await ensureVaporSdk(join(workspace, '.local'), 'ios', tool.version)
+	const { resources, manifest } = await exportApp(project, 'ios', undefined, tool)
 	if (!/^\d+$/.test(String(manifest.version.code))) throw new Error('iOS versionCode 必须是整数')
 	const dir = join(workspace, '.local/build/ios', bundle)
 	const plan = prepareIos(project, resources, manifest, sdk, dir)

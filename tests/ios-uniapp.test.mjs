@@ -86,6 +86,7 @@ test('普通 uni-app iOS 通过 SDK 的本地 Pod 引入登录、定位、分享
 			'OAuth': {},
 			'FacialRecognitionVerify': {},
 			'Camera': {},
+			'Record': {},
 			'Share': {},
 			'Barcode': {},
 			'VideoPlayer': {},
@@ -113,6 +114,9 @@ test('普通 uni-app iOS 通过 SDK 的本地 Pod 引入登录、定位、分享
 	})
 	const root = join(args.workspace, 'offline', id)
 	assert.throws(() => prepareUniAppIos(args), /lemonjk-FileSelect/)
+	const risk = prepareUniAppIos({ ...args, allowMissingPlugins: true })
+	assert.equal(risk.plugins.nativePlugins.length, 0)
+	assert.ok(risk.plugins.skipped.some((issue) => issue.includes(id)))
 	write(join(root, 'package.json'), {
 		id,
 		_dp_type: 'nativeplugin',

@@ -1,3 +1,4 @@
+import { ensureVaporSdk } from './vapor-sdk.mjs'
 import { createHash } from 'node:crypto'
 import { execFileSync } from 'node:child_process'
 import { createReadStream, existsSync, mkdirSync } from 'node:fs'
@@ -26,28 +27,24 @@ if (!['uni-app', 'uni-app-x'].includes(projectType))
 const classic = projectType === 'uni-app'
 if (!['android', 'ios'].includes(values.platform))
 	throw new Error('--platform 只支持 android 或 ios')
-if (classic && (values.sdk || values.platform === 'ios')) {
-	const { version } = builder(builderPath(), host(), projectType)
+const workspace = process.env.TAO_PACKX_HOME || import.meta.dirname
+const local = join(workspace, '.local')
+const { version } = builder(builderPath(projectType), host(), projectType)
+if (classic && (values.sdk || values.platform === 'ios'))
 	uniAppSdk(
-		values.sdk ||
-			sdkDirectory(
-				process.env.TAO_PACKX_HOME || import.meta.dirname,
-				values.platform,
-				version
-			),
+		values.sdk || sdkDirectory(workspace, values.platform, version),
 		values.platform,
 		version
 	)
-}
 if (values.platform === 'ios' && classic) {
 	const { checkXcode } = await import('./ios.mjs')
 	checkXcode(true)
 	console.log('普通 uni-app iOS 环境已就绪')
 } else if (values.platform === 'ios') {
-	const { setupIos } = await import('./ios.mjs')
-	await setupIos(process.env.TAO_PACKX_HOME || import.meta.dirname)
+	const { checkXcode } = await import('./ios.mjs')
+	checkXcode()
+	await ensureVaporSdk(local, 'ios', version)
 } else {
-	const local = join(process.env.TAO_PACKX_HOME || import.meta.dirname, '.local')
 	const { mac, exe } = host()
 	const { jdkFiles, gradleFiles, gradleVersion } = toolchain(local, host(), projectType)
 	const jdkFolder = mac ? 'jdk21-' + process.arch : 'jdk21'
@@ -112,14 +109,6 @@ if (values.platform === 'ios' && classic) {
 			'platform-tools/adb' + exe
 		]
 	]
-	if (!classic)
-		packages.push([
-			'Android-uni-app-x-vapor-SDK@101542-5.38.zip',
-			'https://web-ext-storage.dcloud.net.cn/uni-app-x/sdk/Android-Vapor/Android-uni-app-x-vapor-SDK@101542-5.38.zip',
-			'D5A8CC77137EFA24EB358BD09D440242A53A23BE165D7D1239C44998B77F8F63',
-			'.',
-			'Android-uni-app-x-vapor-SDK@101542-5.38/SDK/libs/app-runtime-release.aar'
-		])
 	async function digest(path) {
 		const hash = createHash('sha256')
 		for await (const chunk of createReadStream(path)) hash.update(chunk)
@@ -165,5 +154,6 @@ if (values.platform === 'ios' && classic) {
 		}
 	}
 	if (!toolchain(local, host(), projectType).ready) throw new Error('Android 工具链安装不完整')
+	if (!classic) await ensureVaporSdk(local, 'android', version)
 	console.log('Android 工具链已就绪。首次打包请允许 Gradle 联网下载依赖。')
 }

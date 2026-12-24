@@ -107,7 +107,8 @@ export function previewUniAppPlugins(project, options) {
 	}
 	return {
 		modules,
-		plugins: nativePlugins.map(({ id, name, config, imported, issue }) => ({
+		plugins: nativePlugins.map(({ id, name, config, imported, issue, skippable }) => ({
+			skippable,
 			id,
 			name,
 			imported,
@@ -157,6 +158,7 @@ export function inspectUniAppPlugins(
 			plugin.missing = false
 		} catch (error) {
 			plugin.issue = error.message
+			plugin.skippable = /缺少 .*离线包/.test(error.message)
 			issues.push(plugin.issue)
 		}
 	}
@@ -189,7 +191,10 @@ export function inspectUniAppPlugins(
 					: existsSync(join(platformDir, 'index.uts'))
 						? '当前只有 UTS 源码，需要编译适配后再打包。'
 						: '请检查 UTS 插件源码并用 HBuilderX 重新导出。'
-				issues.push(`uni_modules/${name} 缺少 ${platform} 原生入口 ${entry}。${hint}`)
+				const issue = `uni_modules/${name} 缺少 ${platform} 原生入口 ${entry}。${hint}`
+				issues.push(issue)
+				nativeUniModules.at(-1).issue = issue
+				nativeUniModules.at(-1).skippable = true
 			}
 		}
 	}

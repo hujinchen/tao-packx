@@ -8,12 +8,13 @@ pluginManagement {
 def nativeDir = file(providers.gradleProperty('nativeDir').get())
 def plan = new groovy.json.JsonSlurper().parse(new File(nativeDir, 'native.json'), 'UTF-8')
 gradle.ext.nativePlan = plan
+gradle.ext.vaporSdk = file(providers.gradleProperty('vaporSdk').get())
 dependencyResolutionManagement {
     repositories {
         google { content { includeGroupByRegex "com[.]android.*|com[.]google.*|androidx.*|android[.]arch.*" } }
         mavenCentral()
         (['https://jitpack.io'] + plan.repositories).unique().each { repo -> maven { url = uri(repo) } }
-        flatDir { dirs "../.local/Android-uni-app-x-vapor-SDK@101542-5.38/plugins" }
+        flatDir { dirs new File(gradle.ext.vaporSdk, 'plugins') }
     }
 }
 rootProject.name = 'tao-packx'

@@ -70,8 +70,7 @@ test('Java 启动文件存在但缺少 jvm.cfg 或 Gradle CLI 时，工具链未
 		tools.zipalign,
 		join(tools.tools, 'lib/apksigner.jar'),
 		join(root, 'android-sdk/platforms/android-36/android.jar'),
-		join(root, 'android-sdk/platform-tools/adb.exe'),
-		join(root, 'Android-uni-app-x-vapor-SDK@101542-5.38/SDK/libs/app-runtime-release.aar')
+		join(root, 'android-sdk/platform-tools/adb.exe')
 	]) {
 		mkdirSync(dirname(file), { recursive: true })
 		writeFileSync(file, '')
@@ -85,6 +84,62 @@ test('Java 启动文件存在但缺少 jvm.cfg 或 Gradle CLI 时，工具链未
 		assert.equal(toolchain(root, platform).ready, false)
 		writeFileSync(file, '')
 	}
+})
+
+test('环境设置识别正式版，切换工具后按完整版本恢复普通 SDK', async (t) => {
+	const temp = mkdtempSync(join(tmpdir(), 'packx-version-'))
+	const stable = '5.39.2026120809'
+	const classic = join(temp, 'classic')
+	mkdirSync(classic)
+	writeFileSync(join(classic, 'manifest.json'), '{"appid":"__UNI__A","app-plus":{}}')
+	for (const version of [stable, sdkVersion]) {
+		const ide = join(temp, version)
+		mkdirSync(join(ide, 'plugins/about'), { recursive: true })
+		writeFileSync(join(ide, 'plugins/about/package.json'), JSON.stringify({ version }))
+		const cli = join(ide, process.platform === 'darwin' ? 'Contents/MacOS/cli' : 'cli.exe')
+		mkdirSync(dirname(cli), { recursive: true })
+		writeFileSync(cli, '')
+		for (const path of [
+			'libs/lib.5plus.base-release.aar',
+			'libs/uniapp-v8-release.aar',
+			'assets/data/dcloud_properties.xml',
+			'assets/data/dcloud_control.xml'
+		]) {
+			const file = join(temp, 'sdk-' + version, 'SDK', path)
+			mkdirSync(dirname(file), { recursive: true })
+			writeFileSync(file, '')
+		}
+	}
+	const app = await _electron.launch({
+		args: ['.', '--user-data-dir=' + join(temp, 'profile')],
+		env: { ...process.env, HBUILDER_PATH: join(temp, stable), TAO_PACKX_HOME: temp }
+	})
+	t.after(async () => {
+		await app.close()
+		rmSync(temp, { recursive: true, force: true, maxRetries: 3 })
+	})
+	const page = await app.firstWindow()
+	page.setDefaultTimeout(6000)
+	await page.waitForSelector('#health.missing')
+	await page.click('#preferences')
+	assert.match(await page.innerText('#builderVersion'), /HBuilderX 5\.39.*自动下载/)
+	await page.click('#cancel')
+	await page.fill('#project', classic)
+	await page.keyboard.press('Tab')
+	for (const version of [stable, sdkVersion]) {
+		await page.waitForSelector('#start:has-text("选择离线 SDK")')
+		await page.fill('#sdk', join(temp, 'sdk-' + version))
+		await page.keyboard.press('Tab')
+		await page.waitForSelector('#sdkHint:has-text("已匹配 HBuilderX ' + version + '")')
+		await page.click('#preferences')
+		const next = version === stable ? sdkVersion : stable
+		await page.fill('#ide', join(temp, next))
+		await page.keyboard.press('Tab')
+		await page.waitForSelector('#builderVersion:has-text("HBuilderX ' + next + '")')
+		await page.click('#options .primary')
+	}
+	await page.waitForSelector('#sdkHint:has-text("已匹配 HBuilderX ' + stable + '")')
+	assert.equal(await page.inputValue('#sdk'), join(temp, 'sdk-' + stable))
 })
 
 test('桌面设置、签名切换、无效路径纠正和失败恢复', async (t) => {
@@ -203,12 +258,21 @@ test('普通项目可在配置 SDK 前管理插件，切换 Vapor 隐藏入口�
 	await page.keyboard.press('Tab')
 	await page.click('#start:has-text("处理插件问题")')
 	await page.waitForSelector('#pluginDialog .blocked')
+	await page.check('#allowMissingPlugins')
+	await page.waitForSelector('#pluginDialog .blocked')
+	await page.click('#closePlugins')
+	await page.waitForSelector('#start:has-text("配置开发工具")')
+	assert.equal(await page.getAttribute('#start', 'type'), 'button')
+	await page.click('#pluginCheck')
+	await page.uncheck('#allowMissingPlugins')
 	await page.click('#openHx')
 	await page.waitForSelector('#pluginFeedback:has-text("环境设置")')
+	await page.click('#closePlugins')
 	await app.evaluate(({ dialog }, dir) => {
 		dialog.showOpenDialog = async () => ({ filePaths: [dir], canceled: false })
 		dialog.showMessageBox = async () => ({ response: 0 })
 	}, folder)
+	await page.click('#pluginCheck')
 	await page.click('button:has-text("导入离线包")')
 	await page.waitForSelector('#pluginList:has-text("已导入工作目录")')
 	await page.click('button:has-text("移除副本")')

@@ -7,6 +7,7 @@ import { pathToFileURL } from 'node:url'
 
 const engine = app.isPackaged ? join(process.resourcesPath, 'engine') : app.getAppPath()
 const platform = import(pathToFileURL(join(engine, 'platform.mjs')))
+const vapor = import(pathToFileURL(join(engine, 'vapor-sdk.mjs')))
 const project = import(pathToFileURL(join(engine, 'project.mjs')))
 const ios = import(pathToFileURL(join(engine, 'ios.mjs')))
 const plugins = import(pathToFileURL(join(engine, 'uniapp-plugins.mjs')))
@@ -61,6 +62,7 @@ ipcMain.handle('defaults', async () => {
 		version: app.getVersion(),
 		mac,
 		ide: builderPath(),
+		hx: builderPath('uni-app'),
 		home:
 			process.env.TAO_PACKX_HOME ||
 			(app.isPackaged ? join(app.getPath('userData'), 'workspace') : engine),
@@ -76,6 +78,10 @@ ipcMain.handle('sdk-download', (_, target) =>
 			(target === 'ios' ? 'ios' : 'android') +
 			'.html'
 	)
+)
+
+ipcMain.handle('appkey-help', () =>
+	shell.openExternal('https://nativesupport.dcloud.net.cn/AppDocs/usesdk/appkey.html')
 )
 
 ipcMain.handle('pick', async (_, kind, current) => {
@@ -98,24 +104,28 @@ ipcMain.handle('pick', async (_, kind, current) => {
 
 ipcMain.handle(
 	'check',
-	async (_, { home, ide, platform: target, projectType = 'uni-app-x', sdk }) => {
+	async (_, { home, ide, platform: target, projectType = 'uni-app-x', sdks = {} }) => {
 		const { toolchain, builder } = await platform
-		const state = { tools: toolchain(join(home, '.local'), undefined, projectType).ready }
+		const local = join(home, '.local')
+		const state = { tools: target === 'ios' || toolchain(local, undefined, projectType).ready }
 		try {
 			const tool = builder(ide, undefined, projectType)
 			state.builder = { kind: tool.kind, version: tool.version }
 			if (projectType === 'uni-app') {
 				const { uniAppSdk, sdkDirectory } = await project
-				state.sdk = sdk || sdkDirectory(home, target, tool.version)
+				const defaultPath = sdkDirectory(home, target, tool.version)
+				state.sdk =
+					sdks[target + '@' + tool.version] ||
+					(existsSync(defaultPath) ? defaultPath : sdks[target]) ||
+					defaultPath
 				uniAppSdk(state.sdk, target, tool.version)
 				state.sdkReady = true
+			} else {
+				state.vaporReady = (await vapor).vaporSdk(local, target, tool.version).ready
 			}
 			if (target === 'ios') {
-				const { iosEnvironment, checkXcode } = await ios
-				if (projectType === 'uni-app') {
-					checkXcode(true)
-					state.tools = true
-				} else state.tools = iosEnvironment(home).ready
+				const { checkXcode } = await ios
+				checkXcode(projectType === 'uni-app')
 			}
 		} catch (error) {
 			state.error = error.message
@@ -209,6 +219,8 @@ ipcMain.handle('run', async (_, action, config) => {
 		if (projectType === 'uni-app' && appkey) env.TAO_PACKX_APPKEY = appkey
 		env.TAO_PACKX_OUTPUT = output
 		args.push(project)
+		if (projectType === 'uni-app' && config.allowMissingPlugins)
+			args.push('--allow-missing-plugins')
 		if (icon) args.push('--icon', resolve(project, icon))
 		if (target === 'ios') {
 			args.push('--bundle', config.bundle, '--profile', config.profile)

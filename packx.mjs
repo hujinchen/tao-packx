@@ -1,3 +1,4 @@
+import { ensureVaporSdk } from './vapor-sdk.mjs'
 import { existsSync, mkdirSync, copyFileSync, writeFileSync, cpSync } from 'node:fs'
 import { resolve, join } from 'node:path'
 import { parseArgs } from 'node:util'
@@ -22,6 +23,7 @@ async function main() {
 		options: {
 			'platform': { type: 'string', default: 'android' },
 			'check-plugins': { type: 'boolean' },
+			'allow-missing-plugins': { type: 'boolean' },
 			'sdk': { type: 'string' },
 			'appkey': { type: 'string' },
 			'bundle': { type: 'string' },
@@ -43,6 +45,7 @@ async function main() {
 		console.log(
 			'只预检普通 uni-app 插件：node packx.mjs <项目目录> --check-plugins [--platform android|ios]'
 		)
+		console.log('允许缺失第三方原生插件继续构建：--allow-missing-plugins（风险包）')
 		if (!values.help) process.exitCode = 1
 		return
 	}
@@ -54,6 +57,8 @@ async function main() {
 	const source = projectManifest(project)
 	const info = projectInfo(project, source)
 	const classic = info.projectType === 'uni-app'
+	if (values['allow-missing-plugins'] && !classic)
+		throw new Error('--allow-missing-plugins 仅用于普通 uni-app 项目')
 	if (values['check-plugins']) {
 		if (!classic) throw new Error('插件预检仅适用于普通 uni-app')
 		const { previewUniAppPlugins } = await import('./uniapp-plugins.mjs')
@@ -79,16 +84,16 @@ async function main() {
 			report.warnings,
 			'项。实际以本次导出为准。'
 		)
-		if (report.blocked) process.exitCode = 1
+		if (report.blocked || report.warnings) process.exitCode = 1
 		return
 	}
 	const appkey = (values.appkey ?? process.env.TAO_PACKX_APPKEY)?.trim()
 	const icon = values.icon && resolve(project, values.icon)
 	if (icon && (!existsSync(icon) || !/\.(png|jpe?g)$/i.test(icon)))
 		throw new Error('请指定存在的 PNG 或 JPEG 图标')
-	let sdk, tool
+	let sdk
+	const tool = builder(builderPath(info.projectType), host(), info.projectType)
 	if (classic) {
-		tool = builder(builderPath(), host(), info.projectType)
 		sdk = uniAppSdk(
 			values.sdk || sdkDirectory(workspace, values.platform, tool.version),
 			values.platform,
@@ -113,15 +118,16 @@ async function main() {
 		if (classic) {
 			checkXcode(true)
 			const { buildUniAppIos } = await import('./ios/uniapp.mjs')
-			const { resources } = exportApp(project, 'ios', source, tool)
+			const { resources } = await exportApp(project, 'ios', source, tool)
 			await buildUniAppIos({
 				...config,
 				resources,
 				manifest: source,
 				sdkPath: sdk,
-				appKey: appkey
+				appKey: appkey,
+				allowMissingPlugins: values['allow-missing-plugins']
 			})
-		} else await buildIos(config)
+		} else await buildIos({ ...config, tool })
 		return
 	}
 	if (values.bundle || values.profile)
@@ -150,12 +156,14 @@ async function main() {
 			'请先在环境设置中安装工具链，命令行可执行 node setup.mjs' +
 				(classic ? ' --project-type uni-app' : '')
 		)
+	if (!classic) sdk = await ensureVaporSdk(local, 'android', tool.version)
 	const env = { ...process.env }
 	delete env.ELECTRON_RUN_AS_NODE
 	if (classic) env.TAO_PACKX_APPKEY = appkey
 	else delete env.TAO_PACKX_APPKEY
-	const { resources, manifest } = exportApp(project, 'android', source, tool)
-	const signing = values.sign ? 'signed' : 'test'
+	const { resources, manifest } = await exportApp(project, 'android', source, tool)
+	const signing =
+		(values.sign ? 'signed' : 'test') + (values['allow-missing-plugins'] ? '-risk' : '')
 	const build = join(local, 'build', classic ? 'android-uniapp' : '', packageName, signing)
 	const nativeDir = join(build, 'native')
 	const uni = classic && (await import('./android-uniapp/native.mjs'))
@@ -163,6 +171,7 @@ async function main() {
 		? uni.prepareUniAndroid({
 				source,
 				workspace,
+				allowMissingPlugins: values['allow-missing-plugins'],
 				project,
 				resources,
 				manifest,
@@ -180,6 +189,12 @@ async function main() {
 		'SO',
 		native.soFiles.length
 	)
+	if (values['allow-missing-plugins'] && native.skippedPlugins?.length)
+		console.warn(
+			'风险包：已跳过缺少离线原生实现的插件\n' +
+				native.skippedPlugins.join('\n') +
+				'\n相关功能可能不可用或导致运行时错误'
+		)
 	process.send?.({ step: 2 })
 	console.log(
 		'[2/3]',
@@ -210,6 +225,7 @@ async function main() {
 			'-PresourcesDir=' + resources,
 			'-PnativeDir=' + nativeDir,
 			'-PpackageName=' + packageName,
+			...(classic ? [] : ['-PvaporSdk=' + resolve(sdk)]),
 			...(values.online ? [] : ['--offline']),
 			...(values.sign ? ['-PownSigning=true'] : []),
 			...(icon ? ['-PappIcon=' + icon] : [])

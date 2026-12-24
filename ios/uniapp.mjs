@@ -64,6 +64,7 @@ function modulePlan(plus, inspection, info) {
 	])
 	const mapping = {
 		'Camera': 'CameraGallery',
+		'Record': 'Audio',
 		'Gallery': 'CameraGallery',
 		'VideoPlayer': 'Video',
 		'OAuth': 'Oauth',
@@ -250,6 +251,7 @@ export function prepareUniAppIos({
 	appKey,
 	bundle,
 	workspace,
+	allowMissingPlugins = false,
 	icon
 }) {
 	if (!appKey?.trim()) throw new Error('普通 uni-app iOS 打包需要 DCloud AppKey')
@@ -263,8 +265,23 @@ export function prepareUniAppIos({
 		String(exported.version.code) !== String(manifest.versionCode)
 	)
 		throw new Error('iOS 导出资源版本号与项目不一致')
-	const plugins = inspectUniAppPlugins(project, { platform: 'ios', resources, workspace })
-	if (!plugins.ready) throw new Error(plugins.issues.join('\n'))
+	const inspection = inspectUniAppPlugins(project, { platform: 'ios', resources, workspace })
+	const skipped = inspection.issues.filter(
+		(issue) =>
+			inspection.nativePlugins.some((plugin) => plugin.issue === issue && plugin.skippable) ||
+			inspection.nativeUniModules.some((module) => module.issue === issue && module.skippable)
+	)
+	const hard = inspection.issues.filter((issue) => !skipped.includes(issue))
+	if (hard.length || (inspection.issues.length && !allowMissingPlugins))
+		throw new Error(inspection.issues.join('\n'))
+	const plugins = {
+		...inspection,
+		nativePlugins: inspection.nativePlugins.filter((plugin) => plugin.bundle),
+		nativeUniModules: inspection.nativeUniModules.filter(
+			(module) => !skipped.includes(module.issue)
+		),
+		skipped
+	}
 	const dir = join(workspace, '.local/build/ios-uniapp', bundle)
 	const hello = join(dir, 'HBuilder-Hello')
 	// SDK 的 Pod 安装脚本会修改 feature.plist，避免更改用户下载的原件。
@@ -542,8 +559,19 @@ app_project.save
 	verifyUniAppIos(app, readPlist(join(app, 'Info.plist')), plan, bundle, appKey)
 	const output = process.env.TAO_PACKX_OUTPUT || join(workspace, 'output')
 	mkdirSync(output, { recursive: true })
-	const file = join(output, [bundle, exported.version.code, sign.method].join('-') + '.ipa')
+	const skipped = plan.plugins.skipped
+	const file = join(
+		output,
+		[bundle, exported.version.code, sign.method].join('-') +
+			(skipped.length ? '-risk.ipa' : '.ipa')
+	)
 	copyFileSync(ipa[0], file)
 	process.send?.({ file })
+	if (skipped.length)
+		console.warn(
+			'风险包：已跳过缺少离线原生实现的插件\n' +
+				skipped.join('\n') +
+				'\n相关功能可能不可用或导致运行时错误'
+		)
 	console.log('普通 uni-app iOS 打包完成', file)
 }

@@ -6,7 +6,7 @@ buildscript {
         plan.repositories.each { repo -> maven { url = uri(repo) } }
     }
     dependencies {
-        classpath fileTree(dir: '../.local/Android-uni-app-x-vapor-SDK@101542-5.38/plugins', include: ['*plugin*.jar'])
+        classpath fileTree(dir: new File(gradle.ext.vaporSdk, 'plugins'), include: ['*plugin*.jar'])
         plan.plugins.collectMany { it.classpath }.unique().each { dep -> classpath dep }
     }
 }
@@ -15,7 +15,7 @@ plugins {
     id 'com.google.devtools.ksp' version '2.3.11' apply false
 }
 
-def sdkLibs = file('../.local/Android-uni-app-x-vapor-SDK@101542-5.38/SDK/libs')
+def sdkLibs = new File(gradle.ext.vaporSdk, 'SDK/libs')
 ext.sdkLibraries = files(gradle.ext.nativePlan.sdkFiles.collect { name ->
     def library = new File(sdkLibs, name)
     if (!library.isFile()) throw new GradleException("离线 SDK 缺少 $name，请检查模块配置与 SDK 版本")

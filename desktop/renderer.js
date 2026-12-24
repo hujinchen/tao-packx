@@ -34,6 +34,7 @@ $('version').textContent = 'Tao PackX ' + defaults.version
 let home = $('home').value
 let ide = $('ide').value
 function updatePlatform() {
+	$('allowMissingPlugins').checked = false
 	const ios = $('platform').value === 'ios'
 	$('iosFields').hidden = $('iosFields').disabled = !ios
 	for (const id of ['androidPackage', 'androidSigning']) $(id).hidden = $(id).disabled = ios
@@ -88,6 +89,11 @@ function renderPlugins(report) {
 	if (report.warnings) summary.push(report.warnings + ' 项提醒')
 	$('pluginSummary').textContent = '插件预检 · ' + (summary.join('，') || '未发现阻断项')
 	$('pluginCheck').className = summary.length ? 'attention' : ''
+	$('allowMissingPlugins').disabled =
+		!!report.error ||
+		!(report.blocked || report.warnings) ||
+		report.plugins.some((p) => p.issue && !p.skippable)
+	if ($('allowMissingPlugins').disabled) $('allowMissingPlugins').checked = false
 	function row(title, description, level = '') {
 		const item = document.createElement('div')
 		item.className = 'pluginItem ' + level
@@ -150,6 +156,7 @@ $('pluginCheck').onclick = () => {
 	managePlugin()
 }
 $('refreshPlugins').onclick = () => managePlugin()
+$('allowMissingPlugins').onchange = () => check()
 $('closePlugins').onclick = () => $('pluginDialog').close()
 $('openHx').onclick = async () => {
 	$('openHx').disabled = true
@@ -165,6 +172,21 @@ $('openHx').onclick = async () => {
 	}
 }
 
+function showBuilder(environment) {
+	const { builder, error, vaporReady } = environment
+	$('builderVersion').textContent = builder
+		? builder.kind +
+			' ' +
+			builder.version +
+			(error
+				? ' · ' + error
+				: vaporReady === undefined
+					? ''
+					: vaporReady
+						? ' · Vapor SDK 已就绪'
+						: ' · 打包时自动下载匹配的 Vapor SDK')
+		: error
+}
 let checkId = 0
 async function check() {
 	const request = ++checkId
@@ -177,7 +199,7 @@ async function check() {
 		ide,
 		platform: values.platform,
 		projectType: values.projectType,
-		sdk: sdks[values.platform]
+		sdks
 	}
 	const [environment, report] = await Promise.all([
 		api.check(options),
@@ -189,16 +211,30 @@ async function check() {
 	if (request !== checkId) return ''
 	if (classic) renderPlugins(report)
 	const missingSdk = classic && !!environment.builder && !environment.sdkReady
-	state = { ...environment, missingSdk, blocked: report?.blocked }
+	const allowMissing = classic && $('allowMissingPlugins').checked
+	state = {
+		...environment,
+		missingSdk,
+		blocked: report?.blocked && !allowMissing,
+		allowMissing
+	}
 	if (classic) {
 		$('sdkHint').textContent = !state.sdkReady
 			? state.error
 			: '已匹配 HBuilderX ' + state.builder.version
 		$('sdk').value = state.sdk || sdks[values.platform] || ''
+		if (state.sdkReady && sdks[values.platform] === state.sdk) {
+			sdks[values.platform + '@' + state.builder.version] = state.sdk
+			delete sdks[values.platform]
+		}
 	}
 	const ready = !state.error && state.tools && !missingSdk
 	$('health').className = ready ? 'ready' : 'missing'
-	$('health').textContent = ready ? '环境就绪' : '环境待配置'
+	$('health').textContent = ready
+		? state.vaporReady === false
+			? '待下载 Vapor SDK'
+			: '环境就绪'
+		: '环境待配置'
 	$('start').querySelector('span').textContent = state.blocked
 		? '处理插件问题'
 		: missingSdk
@@ -209,16 +245,17 @@ async function check() {
 					: '配置开发工具'
 				: !state.tools
 					? '安装工具链'
-					: '开始打包'
+					: state.allowMissing
+						? '风险打包'
+						: '开始打包'
 	$('start').type = ready && !state.blocked ? 'submit' : 'button'
-	$('builderVersion').textContent = state.builder
-		? state.builder.kind +
-			' ' +
-			state.builder.version +
-			(state.error && !missingSdk ? ' · ' + state.error : '')
-		: state.error
+	showBuilder(state)
 	$('start').disabled = running
-	if (state.blocked) return report.error || '插件预检未通过，请打开「管理插件」查看缺少的离线包。'
+	if (state.blocked)
+		return report.error || '插件预检未通过，请打开「管理插件」查看问题，或勾选风险打包。'
+	if (ready && state.allowMissing) return '风险打包已启用，缺失插件不会接入此 APK/IPA。'
+	if (ready && state.vaporReady === false)
+		return '首次打包会联网查找并下载与 ' + state.builder.version + ' 匹配的 Vapor SDK。'
 	return (
 		state.error ||
 		(!state.tools
@@ -240,6 +277,8 @@ async function readProject(changed) {
 	})
 	if ($('project').value.trim() !== path) return
 	projectData = data
+	if (!saved.ide && (ide === defaults.ide || ide === defaults.hx))
+		ide = data?.projectType === 'uni-app' ? defaults.hx : defaults.ide
 	$('metadata').textContent = data ? [data.name, data.version].filter(Boolean).join(' · ') : ''
 	$('projectType').textContent = data
 		? data.projectType === 'uni-app'
@@ -271,7 +310,7 @@ for (const picker of document.querySelectorAll('.picker')) {
 		const selected = await api.pick(field.id, field.value)
 		if (!selected || selected === field.value) return
 		field.value = selected
-		if (field.id === 'sdk') await field.onchange()
+		if (field.id === 'sdk' || field.id === 'ide' || field.id === 'home') await field.onchange()
 		if (field.id === 'project') await readProject(true)
 		if (field.id === 'home') field.oninput()
 	}
@@ -281,26 +320,49 @@ function updateClassicFields() {
 	const classic = projectData?.projectType === 'uni-app'
 	$('classicFields').hidden = $('classicFields').disabled = !classic
 	if (!classic) $('appkey').value = ''
-	$('sdk').value = sdks[$('platform').value] || ''
+	$('sdk').value = ''
 }
 $('downloadSdk').onclick = () => api.downloadSdk($('platform').value)
+$('appKeyHelp').onclick = () => api.openAppKeyHelp()
 $('sdk').onchange = async () => {
-	sdks[$('platform').value] = $('sdk').value.trim()
 	if (projectData?.projectType !== 'uni-app') return
+	const target = $('platform').value
+	const key = state.builder ? target + '@' + state.builder.version : target
+	sdks[key] = $('sdk').value.trim()
+	if (state.builder) delete sdks[target]
 	localStorage.setItem('preferences', JSON.stringify(config()))
 	log((await check()) + '\n')
 }
 $('preferences').onclick = () => {
 	$('home').value = home
 	$('ide').value = ide
+	showBuilder(state)
 	$('install').textContent = state.tools ? '检查工具链' : '安装工具链'
 	$('environment').showModal()
+}
+$('ide').onchange = $('home').onchange = async () => {
+	const path = $('ide').value.trim()
+	const workspace = $('home').value.trim()
+	const preview = await api.check({
+		home: workspace,
+		ide: path,
+		platform: $('platform').value,
+		projectType: projectData?.projectType,
+		sdks
+	})
+	if (
+		$('environment').open &&
+		$('ide').value.trim() === path &&
+		$('home').value.trim() === workspace
+	)
+		showBuilder(preview)
 }
 $('home').oninput = () => ($('install').textContent = '安装或检查工具链')
 $('cancel').onclick = () => $('environment').close()
 async function saveEnvironment() {
 	home = $('home').value.trim()
 	ide = $('ide').value.trim()
+	saved.ide = ide
 	$('environment').close()
 	localStorage.setItem('preferences', JSON.stringify(config()))
 	log((await check()) + '\n')
@@ -358,8 +420,10 @@ async function run(action) {
 	const values = config()
 	localStorage.setItem('preferences', JSON.stringify(values))
 	if (values.projectType === 'uni-app') {
-		values.sdk = sdks[values.platform]
+		values.sdk = state.sdk
 		if (!setup) {
+			values.allowMissingPlugins = state.allowMissing
+			$('allowMissingPlugins').checked = false
 			values.appkey = $('appkey').value.trim()
 			$('appkey').value = ''
 		}
@@ -391,7 +455,14 @@ async function run(action) {
 	try {
 		const result = await api.run(action, values)
 		if (result.ok) {
-			status(setup ? '工具链已就绪' : '打包完成，校验通过', 'success')
+			status(
+				setup
+					? '工具链已就绪'
+					: result.file?.includes('-risk')
+						? '风险包完成，基础校验通过'
+						: '打包完成，校验通过',
+				'success'
+			)
 			if (!setup) {
 				steps.forEach((item) => (item.className = 'done'))
 				$('reveal').hidden = false
