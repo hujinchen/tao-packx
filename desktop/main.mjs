@@ -1,8 +1,8 @@
 import { app, BrowserWindow, dialog, ipcMain, shell, Menu, safeStorage } from 'electron'
-import { createHash } from 'node:crypto'
+import { createHash, randomUUID } from 'node:crypto'
 import { spawn, execFile } from 'node:child_process'
 import { promisify } from 'node:util'
-import { existsSync, readFileSync, writeFileSync, rmSync } from 'node:fs'
+import { existsSync, mkdirSync, readFileSync, writeFileSync, rmSync } from 'node:fs'
 import { join, resolve, isAbsolute } from 'node:path'
 import { pathToFileURL } from 'node:url'
 
@@ -266,6 +266,16 @@ ipcMain.handle('run', async (_, action, config) => {
 		}
 	}
 	resultFile = null
+	const dir = join(home, '.local', setup && target === 'android' ? 'downloads' : '')
+	try {
+		mkdirSync(dir, { recursive: true })
+		const probe = join(dir, '.write-test-' + randomUUID())
+		writeFileSync(probe, '', { flag: 'wx' })
+		rmSync(probe)
+	} catch (error) {
+		if (!['EPERM', 'EACCES', 'EROFS'].includes(error.code)) throw error
+		return { ok: false, workspaceError: `${dir}（${error.code}）` }
+	}
 	busy = true
 	try {
 		const child = spawn(

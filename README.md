@@ -184,6 +184,7 @@ node packx.mjs /path/to/project --check-plugins --platform ios
 - 普通 uni-app Android 启动时提示「未配置appkey或配置错误」，请将打包日志中的 AppID、包名和签名证书 SHA1 与 [DCloud AppKey 申请信息](https://nativesupport.dcloud.net.cn/AppDocs/usesdk/appkey.html) 逐项核对。APK 校验只能确认写入了所填的 AppKey，无法验证后台绑定关系。切换签名后，Android 通常不允许直接覆盖安装同包名的应用，卸载前请先备份数据。
 - 普通 uni-app Android 使用 `useLegacyPackaging = true`，安装时解压 Weex 原生库。旧包启动白屏时，请用更新后的工具重新打包。风险包仍需检查启动时是否调用了缺失的插件。
 - Android 打包提示找不到 `lib/jvm.cfg` 时，在「环境设置」点击「安装工具链」或「检查工具链」，也可运行 `node setup.mjs`。工具会校验缓存的安装包，重新解压缺少关键文件的 JDK 或 Gradle，无需删除整个 `.local/`。
+- 桌面端提示「工作目录不可写」时，可在「环境设置」中更换工作目录，或为当前用户授予该目录的修改权限。更换目录后可能需要重新安装工具链。Windows 用户也可退出 Tao PackX，右键点击应用图标，选择「以管理员身份运行」后重试。
 - 工作目录的 `.local/` 保存工具链、缓存、测试密钥和构建记录。Android 签名报告在 `.local/build/<包名>/<test 或 signed>/signature.log`，iOS 工程和归档在 `.local/build/ios/<Bundle ID>/`。这些文件可能含密钥和第三方配置，请勿公开。
 - 执行 `npm ci` 后可运行 `npm test` 和 `npm run format:check`。桌面测试需要图形界面。打包成功后仍需在目标设备上验证启动、权限和第三方服务。
 - 构建 Tao PackX 桌面应用时，Windows 运行 `npm run dist:win` 生成安装程序，接着运行 `npm run dist:mac:zip` 可用本次资源生成 Mac ZIP。Mac 上运行 `npm run dist:mac` 生成 DMG。桌面应用构建结果在 `dist/`。

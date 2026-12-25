@@ -148,7 +148,7 @@ test('桌面设置、签名切换、无效路径纠正和失败恢复', async (t
 	const temp = mkdtempSync(join(tmpdir(), 'tao-packx-ui-'))
 	const app = await _electron.launch({
 		args: ['.', '--user-data-dir=' + join(temp, 'profile')],
-		env: { ...process.env, HBUILDERV_PATH: join(temp, 'ide'), TAO_PACKX_HOME: temp }
+		env: { ...process.env, HBUILDER_PATH: join(temp, 'ide'), TAO_PACKX_HOME: temp }
 	})
 	t.after(async () => {
 		await app.close()
@@ -204,9 +204,31 @@ test('桌面设置、签名切换、无效路径纠正和失败恢复', async (t
 	await page.click('#install')
 	await page.waitForSelector('#status.failed')
 	assert.match(await page.innerText('#log'), /请选择工作目录/)
+	const denied = join(temp, 'denied')
+	const downloads = join(denied, '.local', 'downloads')
+	await app.evaluate((_, path) => {
+		const fs = process.getBuiltinModule('fs')
+		const mkdir = fs.mkdirSync
+		fs.mkdirSync = (dir, options) => {
+			if (dir === path) throw Object.assign(new Error('mkdir denied'), { code: 'EPERM' })
+			return mkdir(dir, options)
+		}
+		process.getBuiltinModule('module').syncBuiltinESMExports()
+	}, downloads)
+	await page.click('#preferences')
+	await page.fill('#home', denied)
+	await page.click('#install')
+	await page.waitForSelector('#status.failed:has-text("工作目录不可写")')
+	const log = await page.innerText('#log')
+	assert.ok(log.includes(downloads + '（EPERM）'))
+	assert.match(log, /在「环境设置」中更换工作目录/)
+	assert.match(log, /为当前用户授予工作目录的修改权限/)
+	assert.equal(log.includes('以管理员身份运行'), process.platform === 'win32')
 	await page.click('#preferences')
 	await page.fill('#home', temp)
-	await page.click('#options .primary')
+	await page.click('#install')
+	await page.waitForSelector('#status.failed:has-text("安装失败")')
+	assert.deepEqual(readdirSync(join(temp, '.local', 'downloads')), [])
 	await page.reload()
 	await page.waitForSelector('#health.missing')
 	assert.equal(await page.inputValue('#packageName'), 'dev.example.app')

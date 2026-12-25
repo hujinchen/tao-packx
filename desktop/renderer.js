@@ -601,7 +601,18 @@ async function run(action) {
 	try {
 		await Promise.all(Object.keys(secrets).map(saveSecret))
 		const result = await api.run(action, values)
-		if (result.canceled) {
+		if (result.workspaceError) {
+			status('工作目录不可写，请查看运行日志中的解决办法', 'failed')
+			log(
+				`当前工作目录没有写入权限。\n${result.workspaceError}\n\n` +
+					'请任选一种方式处理后重试。\n' +
+					'1. 在「环境设置」中更换工作目录。\n' +
+					'2. 为当前用户授予工作目录的修改权限。\n' +
+					(defaults.mac
+						? ''
+						: '3. 退出 Tao PackX，右键点击应用图标，选择「以管理员身份运行」。\n')
+			)
+		} else if (result.canceled) {
 			status('已取消打包，缺失插件详见日志')
 		} else if (result.ok) {
 			status(
