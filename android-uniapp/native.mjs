@@ -11,7 +11,7 @@ import { join, dirname, basename } from 'node:path'
 import { createHash } from 'node:crypto'
 import { DOMParser, XMLSerializer } from '@xmldom/xmldom'
 import AdmZip from 'adm-zip'
-import { inspectUniAppPlugins } from '../uniapp-plugins.mjs'
+import { inspectUniAppPlugins, pluginsForBuild } from '../uniapp-plugins.mjs'
 import { projectManifest } from '../project.mjs'
 import { readConfig, files, coordinate, manifestPermissions } from '../native.mjs'
 import { androidModules } from './modules.mjs'
@@ -37,24 +37,19 @@ export function prepareUniAndroid({
 	allowMissingPlugins = false,
 	debugBase = false,
 	packageName,
-	source = projectManifest(project)
-}) {
-	const inspection = inspectUniAppPlugins(project, {
+	source = projectManifest(project),
+	inspection = inspectUniAppPlugins(project, {
 		platform: 'android',
 		resources,
 		source,
 		workspace
 	})
-	const skipped = inspection.issues.filter(
-		(issue) =>
-			inspection.nativePlugins.some((plugin) => plugin.issue === issue && plugin.skippable) ||
-			inspection.nativeUniModules.some((module) => module.issue === issue && module.skippable)
-	)
-	const hard = inspection.issues.filter((issue) => !skipped.includes(issue))
-	if (hard.length || (inspection.issues.length && !allowMissingPlugins))
-		throw new Error(inspection.issues.join('\n'))
-	const uts = inspection.nativeUniModules.filter((module) => !skipped.includes(module.issue))
-	const plugins = inspection.nativePlugins.filter((plugin) => plugin.bundle)
+}) {
+	const {
+		nativePlugins: plugins,
+		nativeUniModules: uts,
+		skipped
+	} = pluginsForBuild(inspection, allowMissingPlugins)
 	const plus = source['app-plus'] ?? {}
 	const config = plus.distribute?.android ?? {}
 	const nativeDir = join(project, 'nativeResources/android')
@@ -160,7 +155,9 @@ export function prepareUniAndroid({
 		plan.resourceDirs.push(platformDir)
 		mergeManifest(join(platformDir, 'AndroidManifest.xml'))
 		for (const [key, spec] of Object.entries(cfg.parameters ?? {})) {
-			if (!spec.key || params[key] == null) continue
+			if (params[key] == null) continue
+			if (spec.placeholder) plan.placeholders[spec.placeholder] = params[key]
+			if (!spec.key) continue
 			const value = spec.value
 				? spec.value.replace(/\$\{([^}]+)\}/g, (_, name) => params[name] ?? '')
 				: params[key]

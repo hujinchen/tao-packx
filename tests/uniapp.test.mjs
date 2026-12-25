@@ -99,6 +99,29 @@ function androidFixture(t) {
 	}
 }
 
+test('Android 原生插件的 placeholder 从项目参数取值，兼容原有占位符和 meta-data', (t) => {
+	const args = androidFixture(t)
+	const id = 'lemonjk-FileSelect'
+	const plugin = join(args.project, 'nativeplugins', id)
+	const android = {
+		plugins: [{ name: id, type: 'module', class: 'FileSelect' }],
+		parameters: {
+			appid_android: { placeholder: 'LEMONJK_APPID' },
+			channel: { type: 'manifestPlaceholders', key: 'CHANNEL' },
+			label: { key: 'plugin.label', value: 'test-${label}' }
+		}
+	}
+	put(join(plugin, 'package.json'), JSON.stringify({ id, _dp_nativeplugin: { android } }))
+	put(join(plugin, 'android/select.aar'), new AdmZip().toBuffer())
+	const params = { appid_android: 'uni.UNI16FA070', channel: 'local', label: 'select' }
+	const source = { 'app-plus': { nativePlugins: { [id]: params } } }
+	const { placeholders } = prepareUniAndroid({ ...args, source })
+	assert.deepEqual(placeholders, { LEMONJK_APPID: params.appid_android, CHANNEL: 'local' })
+	const manifest = readFileSync(join(args.dir, 'AndroidManifest.xml'), 'utf8')
+	assert.match(manifest, /android:name="plugin\.label" android:value="test-select"/)
+	assert.doesNotMatch(manifest, /LEMONJK_APPID/)
+})
+
 test('Android 一键登录缺少 ID 时给出配置教程，按提示填写后沿用其他配置', (t) => {
 	const args = {
 		...androidFixture(t),

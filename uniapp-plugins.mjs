@@ -204,6 +204,23 @@ export function inspectUniAppPlugins(
 		nativePlugins,
 		missing: nativePlugins.filter((plugin) => plugin.missing),
 		issues,
+		canSkip:
+			issues.length > 0 &&
+			[...nativePlugins, ...nativeUniModules].every((item) => !item.issue || item.skippable),
 		ready: !issues.length
+	}
+}
+
+export function pluginsForBuild(inspection, allowMissingPlugins) {
+	const { issues, canSkip, nativePlugins, nativeUniModules } = inspection
+	if (issues.length && !(canSkip && allowMissingPlugins)) {
+		const hint = canSkip ? '\n仅供测试时可加 --allow-missing-plugins 进行风险打包。' : ''
+		throw new Error(issues.join('\n') + hint)
+	}
+	return {
+		...inspection,
+		nativePlugins: nativePlugins.filter((plugin) => plugin.bundle),
+		nativeUniModules: nativeUniModules.filter((module) => !module.issue),
+		skipped: issues
 	}
 }

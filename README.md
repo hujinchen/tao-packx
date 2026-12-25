@@ -4,7 +4,11 @@ Tao PackX 是一款开源的 **uni-app / uni-app x 本地打包工具**，支持
 
 uni-app x Vapor 项目支持 HBuilder V 和 HBuilderX。普通 uni-app Vue2/Vue3 项目使用 HBuilderX，并使用 DCloud 传统 Android/iOS 离线 SDK。开发工具导出资源后，Gradle 或 Xcode 负责生成正式包或供 HBuilderX 真机运行的自定义调试基座。首次下载工具链或新增依赖时需要联网。
 
-项目还在开发中，以下步骤从源码开始。第一次使用建议先用桌面版。
+## 下载桌面版
+
+[Windows x64（EXE）](https://github.com/hujinchen/tao-packx/releases/latest/download/TaoPackX-win-x64.exe) · [Mac Apple 芯片（DMG）](https://github.com/hujinchen/tao-packx/releases/latest/download/TaoPackX-mac-arm64.dmg) · [Mac Intel（DMG）](https://github.com/hujinchen/tao-packx/releases/latest/download/TaoPackX-mac-x64.dmg)
+
+Mac 需要 macOS 13 或更高版本。可在苹果菜单的「关于本机」里查看芯片类型。[GitHub Releases](https://github.com/hujinchen/tao-packx/releases) 提供各版本的安装包和 `SHA256SUMS.txt` 校验文件。当前 Windows 安装包未签名，Mac 应用仅使用临时签名，未经 Apple 公证，首次打开时系统可能会提示或阻止运行。
 
 ## 打包前准备
 
@@ -19,7 +23,7 @@ uni-app x Vapor 项目支持 HBuilder V 和 HBuilderX。普通 uni-app Vue2/Vue3
 
 ## 用桌面版打包
 
-在 **Tao PackX 仓库根目录**运行以下命令。首次运行需要安装依赖，之后直接运行 `npm start` 即可。
+使用安装版时，直接打开 Tao PackX。从源码运行时，在 **Tao PackX 仓库根目录**执行以下命令。首次运行需要安装依赖，之后直接运行 `npm start` 即可。更新源码后，请退出并重新启动 Tao PackX，让桌面窗口和打包进程使用同一版本。
 
 ```sh
 npm ci
@@ -152,13 +156,15 @@ node packx.mjs /path/to/project --platform ios \
 
 「云端插件」表示项目配置的插件来源，免费插件也可能标记为云端。预检在本地完成，只有点击「插件市场」才会通过浏览器按插件 ID 打开 DCloud 详情页。云端购买记录不能代替离线包。参阅 [DCloud 原生插件说明](https://uniapp.dcloud.net.cn/plugin/native-plugin.html) 和 [UTS 插件授权说明](https://uniapp.dcloud.net.cn/plugin/publish.html)。
 
-加密 UTS 提醒不会直接阻止本地打包。工具会检查 HBuilderX 本次实际导出的插件，若缺少 `index.kt` 或 `index.swift`，默认停止打包。
+加密 UTS 提醒不会直接阻止本地打包。HBuilderX 导出资源后，工具会检查实际参与打包的插件。若缺少 `index.kt` 或 `index.swift` 等原生入口，且所有插件问题都可跳过，桌面端会列出缺失项，默认选中「取消打包」。选择「风险打包并继续」可沿用本次导出的资源，无需重新导出。已勾选风险打包时不会重复询问。
 
 **风险包**。临时验证其他页面时，可在「管理插件」勾选「风险打包」，或在命令行加 `--allow-missing-plugins`。桌面端只在允许跳过时显示该选项，默认关闭，仅对本次打包生效。工具只会跳过缺少离线库的第三方插件和缺少原生入口的 UTS 插件。插件包注册错误、官方模块不兼容、SDK 缺失等问题仍会停止打包。风险包文件名带 `-risk`，日志会列出被跳过的插件。
 
 风险包不保证只有对应功能不可用。业务代码调用缺失插件时通常会失败，但插件初始化、页面启动代码或全局混入也可能报错、导致页面退出或应用启动失败。它适合排查布局和其他不依赖插件的功能，不能作为完整验收包。
 
 导入只复制当前平台目录和 `package.json` 到工作目录的 `.local/plugins/`，保留项目源码。副本按项目路径、AppID、平台和插件 ID 隔离，优先于项目的 `nativeplugins/<插件名>/`。移除只将工作目录中的副本移至回收站，项目内插件恢复生效。请自行核对插件授权对应的包名、Bundle ID 和签名，预检无法验证授权或真机行为。
+
+Android 离线插件在 `package.json` 的 `_dp_nativeplugin.android.parameters` 中声明 `placeholder` 时，工具会将项目 `manifest.json` 中对应的插件参数传给 Gradle。例如，`lemonjk-FileSelect` 的 `appid_android` 应填写当前 Android 包名，打包时会自动写入 `LEMONJK_APPID` 占位符。
 
 命令行可以单独预检，不导出资源、不构建。指定与桌面端相同的 `TAO_PACKX_HOME` 可复用导入的副本。存在阻断项、加密 UTS 提醒或检查失败时退出码为 1，避免把可能缺少原生实现的项目误当成完整可交付包。
 
@@ -177,6 +183,19 @@ node packx.mjs /path/to/project --check-plugins --platform ios
 - 构建 Tao PackX 桌面应用时，Windows 运行 `npm run dist:win` 生成安装程序，接着运行 `npm run dist:mac:zip` 可用本次资源生成 Mac ZIP。Mac 上运行 `npm run dist:mac` 生成 DMG。桌面应用构建结果在 `dist/`。
 
 普通 uni-app 由 HBuilderX 导出 App 资源，参阅 [HBuilderX CLI 发布 App 资源](https://hx.dcloud.net.cn/cli/publish-app-appResource)。Vapor 可参阅 [HBuilder V 资源导出](https://doc.dcloud.net.cn/hbuilderv/cli/publish-app-appResource.html)、[Android 原生集成](https://doc.dcloud.net.cn/uni-app-x/native/use/android.html) 和 [iOS 原生集成](https://doc.dcloud.net.cn/uni-app-x/native/use/ios.html)。
+
+### 发布桌面版到 GitHub
+
+确认仓库已启用 GitHub Actions，且待发布的提交包含 [发布工作流](.github/workflows/release.yml)。标签格式为 `v主版本.次版本.修订号`，去掉 `v` 后必须与 `package.json` 的 `version` 一致。例如，当前提交的版本为 `1.1.0` 时，执行以下命令：
+
+```sh
+git tag v1.1.0
+git push origin v1.1.0
+```
+
+在 [Actions](https://github.com/hujinchen/tao-packx/actions/workflows/release.yml) 查看进度。GitHub 分别在 Windows 和 macOS 上从标签对应的源码构建，三个安装包齐全后自动创建 Release。发布时去掉文件名中的版本号，让上方下载链接始终指向最新版。本地 `dist/` 不会上传。
+
+后续发版先用 `npm version patch --no-git-tag-version` 同步更新 `package.json` 和 `package-lock.json` 的补丁版本，提交后再创建并推送对应的新标签。普通分支推送不会触发发布。
 
 ## 项目类型和环境依赖
 

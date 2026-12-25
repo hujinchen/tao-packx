@@ -2,6 +2,7 @@ import { ensureVaporSdk } from './vapor-sdk.mjs'
 import { existsSync, mkdirSync, copyFileSync, writeFileSync, cpSync } from 'node:fs'
 import { resolve, join, dirname } from 'node:path'
 import { parseArgs } from 'node:util'
+import { once } from 'node:events'
 import {
 	validatePackage,
 	verifyDebugBase,
@@ -110,6 +111,35 @@ async function main() {
 		if (!appkey)
 			throw new Error('普通 uni-app 需要 DCloud AppKey，请设置 TAO_PACKX_APPKEY 或 --appkey')
 	} else if (values.sdk || values.appkey) throw new Error('--sdk 和 --appkey 仅用于普通 uni-app')
+	let allowMissingPlugins = values['allow-missing-plugins']
+	async function checkExportedPlugins(resources) {
+		const { inspectUniAppPlugins } = await import('./uniapp-plugins.mjs')
+		const inspection = inspectUniAppPlugins(project, {
+			platform: values.platform,
+			resources,
+			workspace,
+			source
+		})
+		if (inspection.canSkip && !allowMissingPlugins && process.send) {
+			// 源码更新后，仍在运行的旧桌面端只能接收进度，无法回复确认请求。
+			if (process.env.TAO_PACKX_CONFIRM_RISK !== '1')
+				throw new Error(
+					inspection.issues.join('\n') +
+						'\n当前窗口不支持风险打包确认。请重启 Tao PackX，或在「管理插件」中勾选「风险打包」后重试。'
+				)
+			console.log('项目资源已导出，等待在 Tao PackX 窗口确认是否风险打包…')
+			process.send({ confirmRisk: inspection.issues })
+			const [answer] = await once(process, 'message')
+			if (!answer.allowMissingPlugins) {
+				console.warn(inspection.issues.join('\n'))
+				console.log('已取消打包。')
+				return null
+			}
+			allowMissingPlugins = true
+			console.log('已选择风险打包，使用本次导出的资源继续构建。')
+		}
+		return inspection
+	}
 	if (values.platform === 'ios') {
 		if (values.package || values.sign || values.online)
 			throw new Error(
@@ -128,13 +158,16 @@ async function main() {
 			checkXcode(true)
 			const { buildUniAppIos } = await import('./ios/uniapp.mjs')
 			const { resources } = await exportApp(project, 'ios', source, tool)
+			const inspection = await checkExportedPlugins(resources)
+			if (!inspection) return
 			await buildUniAppIos({
 				...config,
 				resources,
 				manifest: source,
 				sdkPath: sdk,
 				appKey: appkey,
-				allowMissingPlugins: values['allow-missing-plugins']
+				inspection,
+				allowMissingPlugins
 			})
 		} else await buildIos({ ...config, tool })
 		return
@@ -171,8 +204,9 @@ async function main() {
 	if (classic) env.TAO_PACKX_APPKEY = appkey
 	else delete env.TAO_PACKX_APPKEY
 	const { resources, manifest } = await exportApp(project, 'android', source, tool)
-	const signing =
-		(values.sign ? 'signed' : 'test') + (values['allow-missing-plugins'] ? '-risk' : '')
+	const inspection = classic && (await checkExportedPlugins(resources))
+	if (classic && !inspection) return
+	const signing = (values.sign ? 'signed' : 'test') + (allowMissingPlugins ? '-risk' : '')
 	const build = join(
 		local,
 		'build',
@@ -187,7 +221,8 @@ async function main() {
 				source,
 				debugBase,
 				workspace,
-				allowMissingPlugins: values['allow-missing-plugins'],
+				inspection,
+				allowMissingPlugins,
 				project,
 				resources,
 				manifest,
@@ -205,7 +240,7 @@ async function main() {
 		'SO',
 		native.soFiles.length
 	)
-	if (values['allow-missing-plugins'] && native.skippedPlugins?.length)
+	if (allowMissingPlugins && native.skippedPlugins?.length)
 		console.warn(
 			'风险包：已跳过缺少离线原生实现的插件\n' +
 				native.skippedPlugins.join('\n') +

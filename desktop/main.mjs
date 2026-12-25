@@ -228,6 +228,7 @@ ipcMain.handle('run', async (_, action, config) => {
 		...process.env,
 		HBUILDER_PATH: ide,
 		ELECTRON_RUN_AS_NODE: '1',
+		TAO_PACKX_CONFIRM_RISK: '1',
 		TAO_PACKX_HOME: home
 	}
 	const args = []
@@ -281,7 +282,24 @@ ipcMain.handle('run', async (_, action, config) => {
 			stream.setEncoding('utf8')
 			stream.on('data', (text) => win.webContents.send('progress', { text }))
 		}
-		child.on('message', (data) => {
+		let canceled = false
+		let risk = config.allowMissingPlugins
+		child.on('message', async (data) => {
+			if (data.confirmRisk) {
+				const { response } = await dialog.showMessageBox(win, {
+					type: 'warning',
+					message: '缺少插件原生实现，是否跳过并继续打包？',
+					detail:
+						data.confirmRisk.join('\n\n') +
+						'\n\n仅本次跳过以上插件。相关功能可能失效，应用也可能无法启动。风险包仅供测试。',
+					buttons: ['取消打包', '风险打包并继续'],
+					defaultId: 0,
+					cancelId: 0
+				})
+				risk = response === 1
+				canceled = !risk
+				child.send({ allowMissingPlugins: risk })
+			}
 			if (data.step) win.webContents.send('progress', { step: data.step })
 			if (data.file) resultFile = data.file
 		})
@@ -289,7 +307,7 @@ ipcMain.handle('run', async (_, action, config) => {
 			child.once('error', reject)
 			child.once('close', resolve)
 		})
-		return { ok: code === 0 && (setup || !!resultFile), file: resultFile }
+		return { ok: code === 0 && (setup || !!resultFile), file: resultFile, risk, canceled }
 	} finally {
 		busy = false
 	}

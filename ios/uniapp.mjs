@@ -15,7 +15,7 @@ import { pathToFileURL } from 'node:url'
 import { DOMParser, XMLSerializer } from '@xmldom/xmldom'
 import plist from 'plist'
 import { run } from '../platform.mjs'
-import { inspectUniAppPlugins } from '../uniapp-plugins.mjs'
+import { inspectUniAppPlugins, pluginsForBuild } from '../uniapp-plugins.mjs'
 import { debugBasePath } from '../project.mjs'
 import { mergePlist, signingInfo } from '../ios.mjs'
 
@@ -264,7 +264,8 @@ export function prepareUniAppIos({
 	workspace,
 	allowMissingPlugins = false,
 	debugBase = false,
-	icon
+	icon,
+	inspection = inspectUniAppPlugins(project, { platform: 'ios', resources, workspace })
 }) {
 	if (!appKey?.trim()) throw new Error('普通 uni-app iOS 打包需要 DCloud AppKey')
 	if (!/^[A-Za-z0-9-]+(?:\.[A-Za-z0-9-]+)+$/.test(bundle))
@@ -277,23 +278,7 @@ export function prepareUniAppIos({
 		String(exported.version.code) !== String(manifest.versionCode)
 	)
 		throw new Error('iOS 导出资源版本号与项目不一致')
-	const inspection = inspectUniAppPlugins(project, { platform: 'ios', resources, workspace })
-	const skipped = inspection.issues.filter(
-		(issue) =>
-			inspection.nativePlugins.some((plugin) => plugin.issue === issue && plugin.skippable) ||
-			inspection.nativeUniModules.some((module) => module.issue === issue && module.skippable)
-	)
-	const hard = inspection.issues.filter((issue) => !skipped.includes(issue))
-	if (hard.length || (inspection.issues.length && !allowMissingPlugins))
-		throw new Error(inspection.issues.join('\n'))
-	const plugins = {
-		...inspection,
-		nativePlugins: inspection.nativePlugins.filter((plugin) => plugin.bundle),
-		nativeUniModules: inspection.nativeUniModules.filter(
-			(module) => !skipped.includes(module.issue)
-		),
-		skipped
-	}
+	const plugins = pluginsForBuild(inspection, allowMissingPlugins)
 	const dir = join(
 		workspace,
 		'.local/build',

@@ -601,12 +601,14 @@ async function run(action) {
 	try {
 		await Promise.all(Object.keys(secrets).map(saveSecret))
 		const result = await api.run(action, values)
-		if (result.ok) {
+		if (result.canceled) {
+			status('已取消打包，缺失插件详见日志')
+		} else if (result.ok) {
 			status(
 				setup
 					? '工具链已就绪'
 					: values.debugBase
-						? values.allowMissingPlugins
+						? result.risk
 							? '调试基座已生成，请核对风险打包日志'
 							: '调试基座已生成，校验通过'
 						: result.file?.includes('-risk')

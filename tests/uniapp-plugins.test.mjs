@@ -6,6 +6,7 @@ import { join } from 'node:path'
 import {
 	importUniAppPlugin,
 	inspectUniAppPlugins,
+	pluginsForBuild,
 	previewUniAppPlugins
 } from '../uniapp-plugins.mjs'
 
@@ -59,6 +60,7 @@ test('检测到平台离线插件库时提供可供构建端接入的路径', (t
 	)
 	const result = inspectUniAppPlugins(project, { platform: 'android' })
 	assert.equal(result.ready, true)
+	assert.equal(result.canSkip, false)
 	assert.deepEqual(result.missing, [])
 	assert.deepEqual(result.nativePlugins[0].bundle.libraries, [library])
 })
@@ -76,6 +78,32 @@ test('包含原生 UTS 源码但没有已编译库的 uni_module 不会误判为
 	assert.equal(result.nativeUniModules.length, 1)
 	assert.equal(result.ready, false)
 	assert.ok(result.issues.some((issue) => issue.includes('需要编译适配')))
+})
+
+test('导出后仅允许跳过缺失的原生实现，混有注册错误时禁止风险打包', (t) => {
+	const project = fixture(t)
+	const resources = join(project, 'unpackage/resources/__UNI__test')
+	const options = { platform: 'android', resources }
+	mkdirSync(join(resources, '../uni_modules/lime-scancode/utssdk/app-android'), {
+		recursive: true
+	})
+	mkdirSync(join(project, 'uni_modules/lime-scancode/encrypt'), { recursive: true })
+	const missing = inspectUniAppPlugins(project, options)
+	assert.equal(missing.canSkip, true)
+	assert.match(missing.issues[1], /lime-scancode.*index\.kt.*加密 UTS/)
+	assert.throws(() => pluginsForBuild(missing, false), /--allow-missing-plugins/)
+	const plan = pluginsForBuild(missing, true)
+	assert.deepEqual(plan.skipped, missing.issues)
+	assert.deepEqual(plan.nativePlugins, [])
+	assert.deepEqual(plan.nativeUniModules, [])
+
+	const plugin = join(project, 'nativeplugins/lemonjk-FileSelect')
+	mkdirSync(join(plugin, 'android'), { recursive: true })
+	writeFileSync(join(plugin, 'android/select.aar'), '')
+	writeFileSync(join(plugin, 'package.json'), '{}')
+	const invalid = inspectUniAppPlugins(project, options)
+	assert.equal(invalid.canSkip, false)
+	assert.throws(() => pluginsForBuild(invalid, true), /注册信息/)
 })
 
 test('使用项目中已授权的 iOS 原生插件目录', (t) => {
