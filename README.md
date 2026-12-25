@@ -4,7 +4,8 @@
 
 <h1 align="center">Tao PackX</h1>
 
-<p align="center">在本机把 uni-app 和 uni-app x Vapor 项目打包成 Android APK 或 iOS IPA</p>
+<p align="center"><strong>给 uni-app 和 uni-app x Vapor 开发者的本地打包工具</strong></p>
+<p align="center">配置好环境和签名，点一次「开始打包」，在本机生成 Android APK 或 iOS IPA。</p>
 
 <p align="center">
   <a href="https://github.com/hujinchen/tao-packx/releases/latest"><img alt="最新版本" src="https://img.shields.io/github/v/release/hujinchen/tao-packx" /></a>
@@ -18,12 +19,12 @@
 
 ![Tao PackX 桌面版的 Android 打包配置与构建进度](docs/images/desktop.png)
 
-## 功能特性
+## 用 Tao PackX 能省哪些事？
 
-- **本地编译与签名**。通过桌面版或命令行调用开发工具导出资源，再用 Gradle 或 Xcode 构建正式包和自定义调试基座。
-- **工具链管理**。自动准备 Android 工具链，按开发工具版本匹配 Vapor SDK。首次下载工具链或新增依赖时需要联网。
-- **插件预检**。在普通 uni-app 项目中检查原生插件、导入授权离线包。仅支持云打包的插件可转到 HBuilderX 手动提交。
-- **按项目保存配置**。桌面版记住包名、签名方式和输出目录，AppKey 和签名密码可选择使用系统加密保存。
+- **第一次打 Android 包，不用装 Android Studio。** 在「环境设置」点「安装工具链」，Tao PackX 会下载并配置 JDK、Gradle 和 Android SDK。Vapor 项目还会按开发工具版本匹配 SDK。
+- **本地构建，省去上传项目和云端排队的时间。** 直接选择项目目录，无需手动把资源复制到原生工程。构建进度和日志都在同一个窗口里。
+- **切换项目，不用反复填表。** 包名、证书路径和输出目录按项目保存。在个人电脑上，还可以选择用系统加密记住 AppKey 和签名密码。
+- **反复调页面，不用每次都打完整包。** 生成一次[自定义调试基座](docs/desktop.md#生成自定义调试基座)，就能在 HBuilderX 中真机运行，改页面、保存、看效果。更换 SDK 或改动原生模块、插件后再生成基座。
 
 ## 下载桌面版
 
@@ -37,10 +38,14 @@
 
 ## 快速开始
 
-1. 给目标项目安装依赖，确认项目根目录包含 `manifest.json`。只使用可信的项目和插件，原生构建会执行插件代码。
-2. 打开 Tao PackX，选择 Android 或 iOS 和项目目录。在「环境设置」选择下表对应的开发工具，按提示安装或检查工具链。安装版无需另装 Node.js。
-3. 核对包名或 Bundle ID，配置签名。首次构建 Android 请勾选「允许 Gradle 联网下载依赖」。
-4. 选择「正式包」或「自定义调试基座」，开始打包。成功后点击「查看 APK」或「查看 IPA」定位文件。**调试基座仅供开发使用。**
+安装桌面版后直接打开，**无需另装 Node.js，也不用敲命令**。先给要打包的项目装好依赖，再选择 Android 或 iOS，打开包含 `manifest.json` 的项目目录。
+
+- **普通 uni-app** 可以先选项目试试[插件预检](docs/plugins.md)。不用先下载离线 SDK 或填写 AppKey，点「管理插件」就能查看哪些插件缺少离线包。仅支持云打包的插件可转到 HBuilderX 手动提交。
+- **uni-app x Vapor** 想先在 Android 手机上试用，可以用「测试签名」[打出第一个 APK](docs/desktop.md#第一次打包-vapor-android-项目)，无需先准备自己的签名文件。
+
+准备好下方对应的开发工具和签名后，在「环境设置」按提示安装或检查工具链。核对包名或 Bundle ID，选择「正式包」，点击「开始打包」。首次下载工具链或新增依赖时需要联网，首次构建 Android 请勾选「允许 Gradle 联网下载依赖」。
+
+原生构建会执行插件代码，请只使用可信的项目和插件。调试基座仅供开发使用。
 
 ## 平台支持
 

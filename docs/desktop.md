@@ -2,9 +2,23 @@
 
 [下载桌面版](../README.md#下载桌面版) · [Android](android.md) · [iOS](ios.md) · [常见问题](faq.md)
 
+安装桌面版后直接打开 Tao PackX，用现有项目就能试。打包时，工具会调用 HBuilder V 或 HBuilderX 导出资源，再调用 Gradle 或 Xcode 完成编译和签名。整个过程都能在桌面端查看进度，无需手动复制资源或打开原生工程。
+
+## 第一次打包 Vapor Android 项目
+
+如果你已经能在 HBuilder V 或 HBuilderX 中运行一个 uni-app x Vapor 项目，可以先用测试签名生成 APK。Windows x64 和 Mac 都可以，不需要安装 Android Studio。
+
+1. **选项目。** 在「打包配置」选 Android，打开包含 `manifest.json` 的项目目录。确认项目类型显示为 uni-app x Vapor，核对自动填入的包名。
+2. **装工具链。** 打开「环境设置」，确认开发工具路径，点击「安装工具链」。首次安装约需下载 900 MB。已有可用工具链时可以跳过这一步。
+3. **生成 APK。** 保留「正式包」和「测试签名」，勾选「允许 Gradle 联网下载依赖」，点击「开始打包」。看到「打包完成」后，点「查看 APK」定位文件。
+
+这里的「正式包」表示生成独立安装包。测试签名适合试装，发布应用请使用自己的签名。要在 HBuilderX 里边改边看，请选[自定义调试基座](#生成自定义调试基座)。
+
+**用的是普通 uni-app？** 选好项目后，先点「管理插件」查看[预检结果](plugins.md)。这一步无需 SDK 和 AppKey。实际打包前请准备[对应版本的传统离线 SDK](#项目类型和环境依赖) 和 DCloud AppKey，Android 测试签名也要与 AppKey 匹配。
+
 ## 打包前准备
 
-1. 从源码运行需要 Node.js 22.13 及以上版本，安装版已包含运行引擎。Vapor 项目可用 [HBuilder V](https://www.dcloud.io/hbuilderv.html) 或 HBuilderX，普通 uni-app 项目使用 HBuilderX。已有 HBuilderX 5.39 正式版可直接选择，无需另装 5.38 Alpha。
+1. Vapor 项目可用 [HBuilder V](https://www.dcloud.io/hbuilderv.html) 或 HBuilderX，普通 uni-app 项目使用 HBuilderX。已有 HBuilderX 5.39 正式版可直接选择，无需另装 5.38 Alpha。
 2. 给要打包的项目装好依赖，确认项目根目录里有 `manifest.json`。
 3. 按目标平台准备环境，只需安装对应平台的工具链。下表中的 iOS 下载量适用于 Vapor。
 
@@ -14,13 +28,6 @@
 | iOS IPA      | Mac                                     | 打开完整的 Xcode 完成首次配置，安装 iOS 平台组件。钥匙串中要有带私钥的证书，还要准备匹配的 `.mobileprovision` 描述文件。首次下载 SDK 约 742 MB |
 
 ## 用桌面版打包
-
-使用安装版时，直接打开 Tao PackX。从源码运行时，在 **Tao PackX 仓库根目录**执行以下命令。首次运行需要安装依赖，之后直接运行 `npm start` 即可。更新源码后，请退出并重新启动 Tao PackX，让桌面窗口和打包进程使用同一版本。
-
-```sh
-npm ci
-npm start
-```
 
 1. 在「打包配置」右上角选 Android 或 iOS。
 2. 选择项目根目录，核对自动填入的包名或 Bundle ID。普通 uni-app 会自动预检插件，点击「管理插件」查看待处理项和提醒。按需选择图标和输出目录。
@@ -32,9 +39,13 @@ npm start
 
 **正式包在哪？** 用 `npm start` 启动时默认放在仓库的 `output/`。用安装版时默认放在系统下载目录的 `Tao PackX` 文件夹。手动选过输出目录后，以界面显示的路径为准。
 
-**哪些设置会保留？** 桌面版自动记住上次选择的项目和平台，按项目目录、AppID 和项目类型保存包名、签名方式、证书路径、别名、联网选项、图标、输出目录、Bundle ID 和描述文件路径。风险打包每次都要重新勾选。
+## 下次打包还要重新配置吗？
 
-AppKey 和签名密码默认只用于本次打包。个人电脑可分别勾选「使用系统加密记住」，加密后保存在当前用户的应用数据目录。AppKey 按项目和平台区分，两个密码还会区分签名文件和别名。取消勾选会删除当前对应的保存记录。共用系统账号时请勿勾选。
+同一个项目只改了业务代码，开发工具和签名都没变时，打开 Tao PackX，确认项目、平台和打包类型，补齐未保存的凭据，就能再次打包。工具会重新导出当前代码，不用手动替换上次的资源。
+
+切换项目时，桌面版按项目目录、AppID 和项目类型恢复包名、签名方式、证书路径、别名、联网选项、图标、输出目录、Bundle ID 和描述文件路径。风险打包每次都要重新勾选。
+
+AppKey 和签名密码默认只用于本次打包。个人电脑可分别勾选「记住此项目的 AppKey」和「记住此签名的两个密码」，凭据经系统加密后保存在当前用户的应用数据目录。AppKey 按项目和平台区分，两个密码还会区分签名文件和别名。取消勾选会删除当前对应的保存记录。共用系统账号时请勿勾选。
 
 ## 项目类型和环境依赖
 
@@ -47,7 +58,7 @@ AppKey 和签名密码默认只用于本次打包。个人电脑可分别勾选�
 
 普通 uni-app 的 Android 和 iOS 离线 SDK 需要用户从 [DCloud Android 离线 SDK 下载页](https://nativesupport.dcloud.net.cn/AppDocs/download/android.html) 和 [DCloud iOS 离线 SDK 下载页](https://nativesupport.dcloud.net.cn/AppDocs/download/ios.html) 下载并解压。Android 在 Tao PackX 中选择含 `SDK/libs` 的目录。iOS 选择同时含 `HBuilder-Hello`、`SDK` 和 `uniapp.podspec` 的目录，官方压缩包通常是解压目录下的 `SDK` 子目录。5.38 Alpha 对应版本是 `5.38.2026112503-alpha`，下载可能需要登录或提取码，请按官方页面的指引操作。
 
-Android Studio 是可选工具，不是 Tao PackX 的必需依赖。Android 构建由 Tao PackX 管理的 JDK、Gradle 和 Android SDK 完成。源码运行需要 Node.js 22.13 及以上，安装版已包含运行引擎。普通 uni-app 仍需要 HBuilderX 负责资源导出，不能只安装 Tao PackX 就打包。
+安装版已包含运行引擎。需要[从源码启动桌面版](development.md#从源码启动)时，请准备 Node.js 22.13 或更高版本。
 
 ## 开发工具升级与 SDK 匹配
 
@@ -57,7 +68,7 @@ Android Studio 是可选工具，不是 Tao PackX 的必需依赖。Android 构�
 
 ## 命令行准备
 
-以下命令也在 Tao PackX 仓库根目录运行。只用命令行时先执行一次 `npm ci --omit=dev`，已执行过 `npm ci` 可跳过。把示例路径换成自己的路径。
+以下命令在 Tao PackX 仓库根目录运行。只用命令行时先执行一次 `npm ci --omit=dev`，已执行过 `npm ci` 可跳过。把示例路径换成自己的路径。
 
 Tao PackX 会在 Windows 常用安装目录和 PATH、Mac 的应用程序目录查找 HBuilder V 和 HBuilderX。安装了多份时，在「环境设置」选择要用的目录。命令行可用 PowerShell 设置 `$env:HBUILDER_PATH = 'D:\HBuilderX'`，Mac 可用 `export HBUILDER_PATH=/Applications/HBuilderX.app`。旧变量 `HBUILDERV_PATH` 仍兼容。若 CLI 提示正在运行的 HBuilderX 与所选目录不符，请保存工作并退出另一版本再重试。
 
