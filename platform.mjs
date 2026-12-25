@@ -129,7 +129,10 @@ export function builder(ide, { mac } = host(), projectType) {
 		join(ide, 'Contents/MacOS/plugins/about/package.json'),
 		join(ide, 'Contents/Resources/plugins/about/package.json')
 	].find(existsSync)
-	if (!about) throw new Error('请选择 HBuilder V 或 HBuilderX 安装目录或 .app 应用')
+	if (!about) {
+		const name = projectType === 'uni-app' ? 'HBuilderX' : 'HBuilder V 或 HBuilderX'
+		throw new Error('请选择 ' + name + (mac ? ' 的 .app 应用' : ' 安装目录'))
+	}
 	const { version } = JSON.parse(readFileSync(about, 'utf8'))
 	const program = mac ? join(ide, 'Contents/MacOS/cli') : join(ide, 'cli.exe')
 	return checkedBuilder({ kind: 'HBuilderX', version, program, args: [] })

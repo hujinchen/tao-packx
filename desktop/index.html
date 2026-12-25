@@ -36,6 +36,17 @@
 			<symbol id="play" viewBox="0 0 24 24">
 				<path fill="currentColor" d="M6 4v16l14-8z" />
 			</symbol>
+			<symbol id="external" viewBox="0 0 24 24">
+				<path d="M5 19 19 5M6 5h13v13" />
+			</symbol>
+			<symbol id="notice" viewBox="0 0 24 24">
+				<circle cx="12" cy="12" r="9" />
+				<path d="M12 7.5v5m0 4v.1" />
+			</symbol>
+			<symbol id="checked" viewBox="0 0 24 24">
+				<circle cx="12" cy="12" r="9" />
+				<path d="m8 12 3 3 5-6" />
+			</symbol>
 		</svg>
 		<header>
 			<img src="logo.svg" alt="" />
@@ -73,7 +84,10 @@
 						<fieldset id="classicFields" hidden disabled>
 							<button id="pluginCheck" type="button">
 								<span id="pluginSummary" role="status">正在检查原生插件…</span>
-								<span>管理插件 ›</span>
+								<span>
+									管理插件
+									<svg viewBox="0 0 24 24"><path d="m9 6 6 6-6 6" /></svg>
+								</span>
 							</button>
 							<div class="sdk-label">
 								<label for="sdk">普通 uni-app 离线 SDK</label>
@@ -257,30 +271,81 @@
 			</div>
 		</main>
 		<dialog id="pluginDialog" aria-labelledby="pluginTitle">
-			<h2 id="pluginTitle">
-				原生插件管理
+			<div class="plugin-heading">
+				<h2 id="pluginTitle">管理插件</h2>
 				<small id="pluginPlatform"></small>
-				<button id="refreshPlugins">重新检测</button>
-			</h2>
-			<p>仅导入已获授权的离线包。副本保存在工作目录，仅供当前项目、AppID 和平台使用。</p>
-			<div id="pluginList"></div>
-			<div class="cloud">
-				<b>需要云打包？</b>
-				<p>
-					在 HBuilderX 中选中项目，点击「发行 → 原生
-					App-云打包」，核对账号和插件授权后自行提交。Tao PackX 只打开项目，不会上传。
-				</p>
+				<button id="refreshPlugins">
+					<svg viewBox="0 0 24 24">
+						<path
+							d="M20 10a8 8 0 0 0-14-3L4 10m0-6v6h6M4 14a8 8 0 0 0 14 3l2-3m0 6v-6h-6"
+						/>
+					</svg>
+					重新检测
+				</button>
 			</div>
-			<label class="risk-option" for="allowMissingPlugins">
-				<input id="allowMissingPlugins" type="checkbox" />
-				风险打包（本次跳过缺少原生实现的插件）
-			</label>
-			<p class="risk-warning">
-				仅供测试。调用缺失插件可能导致功能失效、页面报错或应用启动失败。
-			</p>
+			<div id="pluginList">
+				<div class="blocked" id="nativeIssues" hidden>
+					<h3>
+						<svg><use href="#notice" /></svg>
+						<span id="nativeTitle"></span>
+					</h3>
+					<p id="nativeHint"></p>
+					<div id="missingPlugins"></div>
+				</div>
+				<div class="warning" id="encryptedPlugins" hidden>
+					<h3>
+						<svg><use href="#notice" /></svg>
+						<span id="utsTitle"></span>
+					</h3>
+					<p>
+						如需使用，请在 HBuilderX
+						导入源码授权版后重新检测。普通授权版仅支持传统云打包。
+					</p>
+					<div id="utsList"></div>
+				</div>
+				<div id="pluginReady" hidden>
+					<h3>
+						<svg><use href="#checked" /></svg>
+						未发现阻断项
+					</h3>
+					<p id="readyHint"></p>
+				</div>
+				<details id="localPlugins" hidden>
+					<summary id="localSummary"></summary>
+					<div id="localList"></div>
+				</details>
+			</div>
+			<template id="pluginRow">
+				<div class="pluginItem">
+					<div>
+						<b></b>
+						<p></p>
+					</div>
+					<button class="market">
+						插件市场
+						<svg><use href="#external" /></svg>
+					</button>
+				</div>
+			</template>
+			<div class="cloud">
+				<div>
+					<b>改用云打包</b>
+					<p>打开项目后，在「发行 → 原生 App-云打包」中手动提交。</p>
+				</div>
+				<button id="openHx">
+					用 HBuilderX 打开项目
+					<svg><use href="#external" /></svg>
+				</button>
+			</div>
 			<p id="pluginFeedback" role="status"></p>
 			<div class="buttons">
-				<button id="openHx">用 HBuilderX 打开项目</button>
+				<label class="risk-option" for="allowMissingPlugins">
+					<input id="allowMissingPlugins" type="checkbox" />
+					<span>
+						风险打包 · 仅本次跳过缺失插件
+						<small>仅供测试，部分功能可能失效或导致应用无法启动。</small>
+					</span>
+				</label>
 				<button id="closePlugins" class="primary">完成</button>
 			</div>
 		</dialog>
@@ -290,7 +355,7 @@
 				<small id="version"></small>
 			</h2>
 			<form id="options">
-				<label for="ide">HBuilder V / HBuilderX</label>
+				<label for="ide" id="ideLabel">HBuilder V / HBuilderX</label>
 				<div class="picker"><input id="ide" required /></div>
 				<p id="builderVersion"></p>
 				<label for="home">工作目录</label>

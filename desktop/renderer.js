@@ -150,58 +150,90 @@ function status(message, type = '') {
 	$('status').className = type
 }
 
-function renderPlugins(report) {
-	const list = $('pluginList')
-	list.replaceChildren()
+function renderPlugins({ plugins = [], uts, modules, blocked, warnings = 0, error }) {
 	$('pluginPlatform').textContent = $('platform').value === 'ios' ? 'iOS' : 'Android'
 	const summary = []
-	if (report.blocked) summary.push(report.blocked + ' 项阻断')
-	if (report.warnings) summary.push(report.warnings + ' 项提醒')
-	$('pluginSummary').textContent = '插件预检 · ' + (summary.join('，') || '未发现阻断项')
+	if (blocked) summary.push(error ? '检测失败' : blocked + ' 项待处理')
+	if (warnings) summary.push(warnings + ' 项提醒')
+	const risk = $('allowMissingPlugins')
+	risk.disabled = !!error || !summary.length || plugins.some((p) => p.issue && !p.skippable)
+	if (risk.disabled) risk.checked = false
+	$('pluginSummary').textContent = risk.checked
+		? '风险打包 · 本次跳过缺失插件'
+		: '插件预检 · ' + (summary.join('，') || '未发现阻断项')
 	$('pluginCheck').className = summary.length ? 'attention' : ''
-	$('allowMissingPlugins').disabled =
-		!!report.error ||
-		!(report.blocked || report.warnings) ||
-		report.plugins.some((p) => p.issue && !p.skippable)
-	if ($('allowMissingPlugins').disabled) $('allowMissingPlugins').checked = false
-	function row(title, description, level = '') {
-		const item = document.createElement('div')
-		item.className = 'pluginItem ' + level
-		const name = document.createElement('b')
-		name.textContent = title
-		const detail = document.createElement('p')
-		detail.textContent = description
-		item.append(name, detail)
-		list.append(item)
-		return item
-	}
-	if (report.error) {
-		row('无法完成预检', report.error, 'blocked')
+	$('closePlugins').textContent = blocked && !risk.checked ? '返回' : '完成'
+	$('closePlugins').classList.toggle('primary', !summary.length || risk.checked)
+
+	for (const id of ['missingPlugins', 'utsList', 'localList']) $(id).replaceChildren()
+	$('nativeIssues').hidden = !blocked
+	$('encryptedPlugins').hidden = !warnings
+	$('pluginReady').hidden = !!summary.length
+	const local = $('localPlugins')
+	if (error) {
+		$('nativeTitle').textContent = '无法完成预检'
+		$('nativeHint').textContent = error
+		local.hidden = true
 		return
 	}
-	for (const plugin of report.plugins) {
-		const origin = plugin.imported ? '已导入工作目录' : '使用项目内插件'
+	$('nativeTitle').textContent = blocked + ' 个原生插件需要处理'
+	$('nativeHint').textContent = plugins.some((p) => p.skippable)
+		? '免费插件从市场下载离线包，解压后导入。付费插件请向作者索取授权离线包。'
+		: '请修正下方配置，或重新导入完整的离线包。'
+	$('utsTitle').textContent = warnings + ' 个加密 UTS 插件'
+	$('readyHint').textContent = uts.length
+		? '打包时会检查 HBuilderX 导出的 UTS 原生入口。'
+		: plugins.length
+			? '已找到原生库和注册配置。'
+			: '当前平台没有需要导入的第三方插件。'
+	const count = plugins.length + uts.length - blocked - warnings
+	local.hidden = !count && !modules.length
+	local.open = !summary.length
+	$('localSummary').textContent = [
+		count && '本地插件 ' + count,
+		modules.length && '官方模块 ' + modules.length
+	]
+		.filter(Boolean)
+		.join(' · ')
+
+	function row(list, title, detail, marketId) {
+		const item = $('pluginRow').content.firstElementChild.cloneNode(true)
+		item.querySelector('b').textContent = title
+		item.querySelector('p').textContent = detail
+		const market = item.querySelector('.market')
+		if (marketId) {
+			market.title = '在 DCloud 插件市场查看 ' + marketId
+			market.onclick = () => managePlugin('market', marketId)
+		} else market.remove()
+		$(list).append(item)
+		return item
+	}
+	for (const { id, name, cloud, issue, imported, skippable } of plugins) {
+		const detail = []
+		if (name !== id) detail.push(id)
+		if (issue) {
+			if (cloud) detail.push('云端插件')
+			detail.push(skippable ? '缺少离线包' : issue)
+		} else detail.push(imported ? '已导入工作目录' : '使用项目内插件')
 		const item = row(
-			plugin.id + (plugin.cloud ? ' · 云端插件' : ''),
-			plugin.issue || origin + '，已找到原生库和注册配置。',
-			plugin.issue ? 'blocked' : ''
+			issue ? 'missingPlugins' : 'localList',
+			name,
+			detail.join(' · '),
+			issue && id
 		)
 		const button = document.createElement('button')
-		button.textContent = plugin.imported ? '移除副本' : '导入离线包'
-		button.onclick = () => managePlugin(plugin.imported ? 'remove' : 'import', plugin.id)
+		button.className = 'bundle'
+		button.textContent = imported ? '移除副本' : '导入离线包'
+		if (!imported)
+			button.title = '选择含 package.json 和 ' + $('platform').value + '/ 的授权离线包目录'
+		button.onclick = () => managePlugin(imported ? 'remove' : 'import', id)
 		item.append(button)
 	}
-	for (const { id, encrypted } of report.uts)
-		row(
-			id + (encrypted ? ' · 加密 UTS' : ' · UTS'),
-			encrypted
-				? '若参与构建，请将授权源码版放入 uni_modules/' +
-						id +
-						'/ 后重新导出，或使用云打包。'
-				: '构建时按 HBuilderX 本次导出检查原生入口。',
-			encrypted ? 'warning' : ''
-		)
-	row('声明的官方模块', report.modules.join('、') || '无')
+	for (const { id, encrypted } of uts) {
+		if (encrypted) row('utsList', id, 'uni_modules/' + id + '/', id)
+		else row('localList', id, 'UTS · 打包时检查原生入口')
+	}
+	if (modules.length) row('localList', '已声明的官方模块', modules.join('、'))
 }
 
 async function managePlugin(action, id) {
@@ -215,6 +247,7 @@ async function managePlugin(action, id) {
 				action,
 				id
 			})
+		if (action === 'market') return
 		await check()
 	} catch (error) {
 		$('pluginFeedback').textContent = error.message.replace(/^.*?Error: /, '')
@@ -223,6 +256,7 @@ async function managePlugin(action, id) {
 $('pluginCheck').onclick = () => {
 	$('pluginFeedback').textContent = ''
 	$('pluginDialog').showModal()
+	$('pluginList').scrollTop = 0
 	managePlugin()
 }
 $('refreshPlugins').onclick = () => managePlugin()
@@ -235,8 +269,16 @@ $('openHx').onclick = async () => {
 		await api.openHx({ ide, project: $('project').value.trim() })
 		$('pluginFeedback').textContent = '已请求打开项目，请在 HBuilderX 的「发行」菜单中继续。'
 	} catch (error) {
-		$('pluginFeedback').textContent =
-			error.message.replace(/^.*?Error: /, '') + '。请在环境设置中选择 HBuilderX。'
+		$('pluginFeedback').textContent = error.message.replace(/^.*?Error: /, '')
+		if (!state.builder) {
+			const settings = document.createElement('button')
+			settings.textContent = '打开环境设置'
+			settings.onclick = () => {
+				$('pluginDialog').close()
+				$('preferences').click()
+			}
+			$('pluginFeedback').append(settings)
+		}
 	} finally {
 		$('openHx').disabled = false
 	}
@@ -323,8 +365,7 @@ async function check() {
 	$('start').type = ready && !state.blocked ? 'submit' : 'button'
 	showBuilder(state)
 	$('start').disabled = running
-	if (state.blocked)
-		return report.error || '插件预检未通过，请打开「管理插件」查看问题，或勾选风险打包。'
+	if (state.blocked) return report.error || '插件预检未通过，请在「管理插件」中处理后再打包。'
 	if (ready && state.allowMissing) return '风险打包已启用，缺失插件不会接入此 APK/IPA。'
 	if (ready && state.vaporReady === false)
 		return '首次打包会联网查找并下载与 ' + state.builder.version + ' 匹配的 Vapor SDK。'
@@ -393,7 +434,8 @@ for (const picker of document.querySelectorAll('.picker')) {
 	const field = picker.querySelector('input')
 	const button = document.createElement('button')
 	button.type = 'button'
-	button.title = '选择' + field.labels[0].firstChild.textContent
+	button.title =
+		field.id === 'ide' ? '选择开发工具' : '选择' + field.labels[0].firstChild.textContent
 	button.innerHTML = '<svg><use href="#folder"/></svg>'
 	button.onclick = async () => {
 		const selected = await api.pick(field.id, field.value)
@@ -407,6 +449,7 @@ for (const picker of document.querySelectorAll('.picker')) {
 function updateClassicFields() {
 	const classic = projectData?.projectType === 'uni-app'
 	$('classicFields').hidden = $('classicFields').disabled = !classic
+	$('ideLabel').textContent = classic ? 'HBuilderX' : 'HBuilder V / HBuilderX'
 	$('appkeyHint').textContent =
 		$('platform').value === 'ios'
 			? '请核对申请 AppKey 时登记的 AppID 和 Bundle ID。'

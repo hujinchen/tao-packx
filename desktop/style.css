@@ -583,10 +583,19 @@ dialog p {
 	width: 100%;
 	justify-content: space-between;
 	margin-top: 10px;
-	padding: 9px 12px;
+	padding: 10px 12px;
 	font-size: 13px;
 	background: #f3f6fa;
 	color: #245ac1;
+}
+#pluginCheck span {
+	display: flex;
+	align-items: center;
+}
+#pluginCheck svg {
+	width: 15px;
+	height: 15px;
+	margin-left: 4px;
 }
 #pluginSummary {
 	color: #475569;
@@ -594,70 +603,189 @@ dialog p {
 #pluginCheck.attention {
 	background: #fff6e9;
 }
-.attention #pluginSummary,
-.pluginItem.warning b {
+.attention #pluginSummary {
 	color: #99530c;
 }
 #pluginDialog {
-	width: 560px;
-	max-height: 90vh;
-	overflow: auto;
+	width: 660px;
+	max-height: calc(100vh - 48px);
+	padding: 0;
 }
-#refreshPlugins,
-.pluginItem button {
-	margin-left: auto;
-	color: #245ac1;
+#pluginDialog[open] {
+	display: flex;
+	flex-direction: column;
+}
+.plugin-heading,
+#pluginDialog h3,
+.pluginItem,
+.cloud {
+	display: flex;
+	align-items: center;
+	gap: 10px;
+}
+.plugin-heading {
+	padding: 16px 24px;
+	border-bottom: 1px solid var(--line);
+}
+#pluginPlatform {
+	background: #f1f3f6;
+	border-radius: 6px;
+	padding: 2px 8px;
+	color: #555e6c;
+	font-weight: 500;
+}
+#pluginDialog button {
+	flex-shrink: 0;
 	font-size: 13px;
+	gap: 5px;
+}
+#pluginDialog button svg {
+	width: 14px;
+	height: 14px;
+}
+#refreshPlugins {
+	margin-left: auto;
+	margin-right: -8px;
+	color: #505967;
 }
 #pluginList {
-	margin-top: 16px;
-	max-height: 44vh;
+	padding: 0 24px;
 	overflow: auto;
 	scrollbar-width: thin;
+	scrollbar-color: #d7dbe1 transparent;
+}
+#pluginList > * {
+	padding-block: 18px;
+}
+#pluginList > :not([hidden]) ~ * {
+	border-top: 1px solid var(--line);
+}
+#pluginDialog h3 {
+	font-size: 15px;
+	margin: 0;
+	gap: 7px;
+}
+.blocked h3 svg {
+	color: #ce4826;
+}
+.warning h3 svg {
+	color: #ba700e;
+}
+#pluginReady svg {
+	color: #108258;
+}
+#pluginList p,
+.cloud p {
+	color: #636c79;
+	margin: 4px 0 0;
+}
+#localPlugins summary {
+	color: #505967;
+	font-size: 13px;
+	cursor: pointer;
 }
 .pluginItem {
-	border-top: 1px solid var(--line);
-	padding: 12px 0;
-	display: grid;
-	grid-template-columns: minmax(0, 1fr) auto;
-	align-items: center;
+	margin-top: 14px;
 	overflow-wrap: anywhere;
 }
-.pluginItem p {
-	grid-column: 1 / -1;
-	margin-top: 4px;
+.pluginItem > div,
+.cloud > div {
+	margin-right: auto;
 }
-.pluginItem button {
-	grid-area: 1 / 2;
+#pluginList .pluginItem p {
+	font-size: 12px;
+	margin-top: 2px;
+}
+.market {
+	color: #245ac1;
+}
+.bundle,
+#closePlugins:not(.primary),
+#openHx {
 	border: 1px solid var(--line);
-	padding: 4px 9px;
+	padding: 6px 12px;
+	box-shadow: 0 1px 2px #14223d0a;
+	background: white;
 }
-.pluginItem.blocked b {
-	color: #b13817;
+#missingPlugins .bundle {
+	color: #ba3e0f;
+	border-color: #ffd3bd;
+	background: #fff5ef;
 }
 .cloud {
+	margin: 0 24px;
 	background: #f5f6f8;
-	border-radius: 8px;
-	padding: 12px 14px;
+	border-radius: 10px;
+	padding: 13px 16px;
 }
 #pluginFeedback {
+	margin: 12px 24px 0;
 	color: #99530c;
+	max-height: 12vh;
+	overflow: auto;
+}
+#pluginFeedback button {
+	display: inline-flex;
+	color: #245ac1;
+	margin-left: 6px;
+	padding: 4px 8px;
+}
+#pluginFeedback:empty,
+.risk-option:has(:disabled) {
+	display: none;
 }
 #pluginDialog .buttons {
-	justify-content: space-between;
-	margin-top: 16px;
+	margin: 0;
+	padding: 18px 24px 20px;
+}
+#closePlugins {
+	margin-left: auto;
+	min-width: 86px;
+}
+.risk-option {
+	margin: 0;
+	font-size: 13px;
+	align-items: flex-start;
+	cursor: pointer;
+}
+.risk-option small {
+	display: block;
+	color: #6a717d;
+}
+.risk-option:has(:checked) small {
+	color: #99530c;
 }
 #allowMissingPlugins {
 	accent-color: var(--accent);
-}
-.risk-option {
-	margin: 14px 0 0;
+	width: 15px;
+	height: 15px;
+	margin: 2px 0;
 	cursor: pointer;
 }
-.risk-warning {
-	color: #a34a12;
-	font-size: 12px;
+@media (hover: hover) and (pointer: fine) {
+	#pluginCheck:hover {
+		box-shadow: inset 0 0 0 1px #14223d1a;
+	}
+	.bundle:hover,
+	#closePlugins:not(.primary):hover,
+	#openHx:hover {
+		background: #f8f9fb;
+		border-color: #c7ccd4;
+	}
+	#missingPlugins .bundle:hover {
+		background: #ffe7d9;
+	}
+	#localPlugins summary:hover {
+		color: #20232a;
+	}
 }
-#openHx {
-	border: 1px solid var(--line);
+@media (prefers-reduced-motion: no-preference) {
+	#pluginDialog button {
+		transition:
+			background-color 140ms ease,
+			transform 130ms cubic-bezier(0.23, 1, 0.32, 1);
+	}
+	#pluginDialog button:enabled:active:not(:focus-visible) {
+		transform: scale(0.97);
+	}
 }

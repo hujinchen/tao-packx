@@ -242,7 +242,21 @@ test('普通项目可在配置 SDK 前管理插件，切换 Vapor 隐藏入口�
 	mkdirSync(vapor)
 	writeFileSync(
 		join(project, 'manifest.json'),
-		'{"appid":"demo","app-plus":{"nativePlugins":{"select":{}}}}'
+		JSON.stringify({
+			'appid': 'demo',
+			'app-plus': {
+				nativePlugins: {
+					select: {
+						__plugin_info__: {
+							name: '文件选择',
+							isCloud: true,
+							url: 'https://example.test/plugin'
+						}
+					}
+				},
+				modules: { Camera: {} }
+			}
+		})
 	)
 	writeFileSync(join(vapor, 'manifest.json'), '{"appid":"demo","uni-app-x":{"vapor":true}}')
 	writeFileSync(join(folder, 'android/select.jar'), 'test')
@@ -270,8 +284,25 @@ test('普通项目可在配置 SDK 前管理插件，切换 Vapor 隐藏入口�
 	await page.keyboard.press('Tab')
 	await page.click('#start:has-text("处理插件问题")')
 	await page.waitForSelector('#pluginDialog .blocked')
+	assert.match(
+		await page.innerText('#missingPlugins'),
+		/文件选择[\s\S]*select · 云端插件 · 缺少离线包/
+	)
+	assert.equal(await page.isVisible('#localList'), false)
+	await page.click('#localSummary')
+	assert.match(await page.innerText('#localList'), /Camera/)
+	await app.evaluate(({ shell }) => {
+		shell.openExternal = async (url) => {
+			globalThis.marketUrl = url
+		}
+	})
+	await page.click('#missingPlugins .market')
+	assert.equal(
+		await app.evaluate(() => globalThis.marketUrl),
+		'https://ext.dcloud.net.cn/plugin?name=select'
+	)
 	await page.check('#allowMissingPlugins')
-	await page.waitForSelector('#pluginDialog .blocked')
+	await page.waitForSelector('#pluginSummary:has-text("风险打包")')
 	await page.click('#closePlugins')
 	await page.waitForSelector('#start:has-text("配置开发工具")')
 	assert.equal(await page.getAttribute('#start', 'type'), 'button')
@@ -279,7 +310,10 @@ test('普通项目可在配置 SDK 前管理插件，切换 Vapor 隐藏入口�
 	await page.uncheck('#allowMissingPlugins')
 	await page.click('#openHx')
 	await page.waitForSelector('#pluginFeedback:has-text("环境设置")')
-	await page.click('#closePlugins')
+	assert.doesNotMatch(await page.innerText('#pluginFeedback'), /HBuilder V/)
+	await page.click('#pluginFeedback button')
+	assert.equal(await page.innerText('#ideLabel'), 'HBuilderX')
+	await page.click('#cancel')
 	await app.evaluate(({ dialog }, dir) => {
 		dialog.showOpenDialog = async () => ({ filePaths: [dir], canceled: false })
 		dialog.showMessageBox = async () => ({ response: 0 })
@@ -287,6 +321,8 @@ test('普通项目可在配置 SDK 前管理插件，切换 Vapor 隐藏入口�
 	await page.click('#pluginCheck')
 	await page.click('button:has-text("导入离线包")')
 	await page.waitForSelector('#pluginList:has-text("已导入工作目录")')
+	assert.equal(await page.isVisible('#pluginReady'), true)
+	assert.equal(await page.isVisible('#allowMissingPlugins'), false)
 	await page.click('button:has-text("移除副本")')
 	await page.click('#closePlugins')
 	await page.waitForSelector('#start:has-text("配置开发工具")')
@@ -320,6 +356,25 @@ test('普通项目可在配置 SDK 前管理插件，切换 Vapor 隐藏入口�
 	await page.waitForSelector('#pluginList:has-text("使用项目内插件")')
 	assert.equal(existsSync(join(original, 'android/select.jar')), true)
 	assert.equal(existsSync(join(folder, 'android/select.jar')), true)
+	const uts = join(project, 'uni_modules/scan-plus')
+	mkdirSync(join(uts, 'utssdk/app-android'), { recursive: true })
+	writeFileSync(join(uts, 'encrypt'), '')
+	await page.click('#refreshPlugins')
+	await page.waitForSelector('#encryptedPlugins:has-text("源码授权版")')
+	assert.equal(await page.isVisible('#nativeIssues'), false)
+	assert.equal(await page.isVisible('#pluginReady'), false)
+	assert.equal(await page.locator('#utsList .bundle').count(), 0)
+	await page.click('#utsList .market')
+	assert.equal(
+		await app.evaluate(() => globalThis.marketUrl),
+		'https://ext.dcloud.net.cn/plugin?name=scan-plus'
+	)
+	await page.check('#allowMissingPlugins')
+	rmSync(join(uts, 'encrypt'))
+	await page.click('#refreshPlugins')
+	await page.waitForSelector('#pluginReady')
+	assert.match(await page.innerText('#localList'), /scan-plus/)
+	assert.equal(await page.isChecked('#allowMissingPlugins'), false)
 	await page.click('#closePlugins')
 	await page.fill('#appkey', 'appkey-demo')
 	await page.fill('#project', vapor)
@@ -327,6 +382,7 @@ test('普通项目可在配置 SDK 前管理插件，切换 Vapor 隐藏入口�
 	await page.waitForSelector('#projectType:has-text("Vapor")')
 	assert.equal(await page.isVisible('#pluginCheck'), false)
 	assert.equal(await page.inputValue('#appkey'), '')
+	assert.equal(await page.textContent('#ideLabel'), 'HBuilder V / HBuilderX')
 })
 
 test('按项目恢复打包选项，凭据可选加密保存并可忘记', async (t) => {

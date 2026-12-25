@@ -169,9 +169,11 @@ ipcMain.handle('plugins', async (_, { project, home, platform, id, action }) => 
 	const options = { workspace: home, platform }
 	if (!action) return previewUniAppPlugins(project, options)
 	if (busy) throw new Error('请等待当前任务结束')
+	if (action === 'market')
+		return shell.openExternal('https://ext.dcloud.net.cn/plugin?name=' + encodeURIComponent(id))
 	if (action === 'import') {
 		const { filePaths } = await dialog.showOpenDialog(win, {
-			title: '选择 ' + id + ' 已授权离线包目录（含 package.json 和 ' + platform + '/）',
+			title: '选择 ' + id + ' 解压后的目录（含 package.json 和 ' + platform + '/）',
 			properties: ['openDirectory']
 		})
 		if (filePaths.length) importUniAppPlugin(project, { ...options, id, folder: filePaths[0] })
