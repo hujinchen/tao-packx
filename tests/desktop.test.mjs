@@ -407,6 +407,72 @@ test('普通项目可在配置 SDK 前管理插件，切换 Vapor 隐藏入口�
 	assert.equal(await page.textContent('#ideLabel'), 'HBuilder V / HBuilderX')
 })
 
+test('应用图标跟随项目和平台，手动选择可以恢复为最新的 manifest 配置', async (t) => {
+	const temp = mkdtempSync(join(tmpdir(), 'packx-icon-'))
+	const app = await _electron.launch({
+		args: ['.', '--user-data-dir=' + join(temp, 'profile')],
+		env: { ...process.env, HBUILDER_PATH: join(temp, 'missing'), TAO_PACKX_HOME: temp }
+	})
+	t.after(async () => {
+		await app.close()
+		rmSync(temp, { recursive: true, force: true, maxRetries: 3 })
+	})
+	const page = await app.firstWindow()
+	page.setDefaultTimeout(6000)
+	await page.waitForSelector('#health.missing')
+	const file = join(temp, 'manifest.json')
+	const icons = {
+		android: { xxxhdpi: '安卓 #1.png', hdpi: '缺失.png' },
+		ios: { appstore: 'ios.png' }
+	}
+	const source = { 'appid': '__UNI__demo', 'app-plus': { distribute: { icons } } }
+	for (const name of ['安卓 #1.png', 'ios.png', 'new.png', 'custom.png'])
+		cpSync('desktop/icon.png', join(temp, name))
+	writeFileSync(file, JSON.stringify(source))
+	await page.fill('#project', temp)
+	await page.keyboard.press('Tab')
+	await page.waitForSelector('#iconPreview')
+	assert.equal(await page.getAttribute('#icon', 'title'), join(temp, '安卓 #1.png'))
+	assert.equal(await page.innerText('#iconName'), '使用项目图标')
+	assert.match(await page.innerText('#iconHint'), /缺失.png.*补齐/)
+	assert.match(await page.innerText('#iconSource'), /manifest.json/)
+	icons.android.xxxhdpi = 'new.png'
+	writeFileSync(file, JSON.stringify(source))
+	await page.reload()
+	await page.waitForSelector('#iconPreview')
+	assert.equal(await page.getAttribute('#icon', 'title'), join(temp, 'new.png'))
+	const custom = join(temp, 'custom.png')
+	await app.evaluate(({ dialog }, path) => {
+		dialog.showOpenDialog = async () => ({ filePaths: [path] })
+	}, custom)
+	await page.click('#pickIcon')
+	await page.waitForSelector('#resetIcon')
+	assert.equal(await page.isVisible('#iconHint'), false)
+	assert.equal(await page.innerText('#iconSource'), 'custom.png')
+	await page.reload()
+	await page.waitForSelector('#iconPreview')
+	assert.equal(await page.getAttribute('#icon', 'title'), custom)
+	// Windows 也覆盖平台切换时的表单逻辑，不启动 iOS 构建。
+	await page.locator('#platform option[value="ios"]').evaluate((el) => (el.disabled = false))
+	await page.selectOption('#platform', 'ios')
+	assert.equal(await page.getAttribute('#icon', 'title'), join(temp, 'ios.png'))
+	await page.selectOption('#platform', 'android')
+	assert.equal(await page.getAttribute('#icon', 'title'), custom)
+	await page.click('#resetIcon')
+	assert.equal(await page.isVisible('#iconHint'), true)
+	assert.equal(await page.getAttribute('#icon', 'title'), join(temp, 'new.png'))
+	rmSync(join(temp, 'new.png'))
+	await page.reload()
+	await page.waitForSelector('#iconHint:has-text("将使用默认图标")')
+	assert.equal(await page.innerText('#iconName'), '使用默认图标')
+	assert.equal(await page.innerText('#pickIcon'), '选择')
+	await page.fill('#project', join(temp, 'missing'))
+	await page.keyboard.press('Tab')
+	await page.waitForSelector('#project:invalid')
+	assert.equal(await page.getAttribute('#icon', 'title'), '')
+	assert.equal(await page.isVisible('#iconPreview'), false)
+})
+
 test('按项目恢复打包选项，凭据可选加密保存并可忘记', async (t) => {
 	const temp = mkdtempSync(join(tmpdir(), 'tao-packx-remember-'))
 	const first = join(temp, 'first')

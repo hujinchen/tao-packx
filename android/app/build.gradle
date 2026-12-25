@@ -14,24 +14,11 @@ def json = groovy.json.JsonOutput
 
 def ownSigning = providers.gradleProperty('ownSigning').isPresent()
 layout.buildDirectory.set(nativeDir.parentFile)
-def appIcon = providers.gradleProperty('appIcon').orNull
 
 def syncAssets = tasks.register('syncAppAssets', Sync) {
     inputs.property('appid', manifest.id)
     from(resourcesDir) { into "apps/${manifest.id}" }
     into layout.buildDirectory.dir('generated/taopackx/assets')
-}
-
-def syncIcon = tasks.register('syncIcon', Sync) {
-    if (appIcon) {
-        def ext = file(appIcon).withInputStream { it.read() == 0xff ? 'jpg' : 'png' }
-        inputs.property('iconExtension', ext)
-        from(appIcon) {
-            into 'mipmap-nodpi'
-            rename { "taopackx_launcher.$ext" }
-        }
-    }
-    into layout.buildDirectory.dir('generated/taopackx/res')
 }
 
 android {
@@ -43,8 +30,7 @@ android {
         targetSdk 36
         versionCode manifest.version.code as int
         versionName manifest.version.name
-        manifestPlaceholders = [appId: manifest.id, appName: manifest.name,
-            icon: appIcon ? '@mipmap/taopackx_launcher' : '@android:drawable/sym_def_app_icon']
+        manifestPlaceholders = [appId: manifest.id, appName: manifest.name]
         ndk { abiFilters.addAll(plan.abis) }
         manifestPlaceholders.putAll(plan.placeholders)
         manifestPlaceholders['apk.applicationId'] = packageName
@@ -75,7 +61,6 @@ android {
     sourceSets.main.res.srcDir(new File(plan.nativeDir, 'res'))
     sourceSets.main.assets.srcDir(new File(plan.nativeDir, 'assets'))
     sourceSets.main.assets.srcDir(layout.buildDirectory.dir('generated/taopackx/assets').get().asFile)
-    if (appIcon) sourceSets.main.res.srcDir(layout.buildDirectory.dir('generated/taopackx/res').get().asFile)
     compileOptions {
         sourceCompatibility JavaVersion.VERSION_17
         targetCompatibility JavaVersion.VERSION_17
@@ -90,7 +75,8 @@ android {
     }
 }
 
-tasks.named('preBuild') { dependsOn syncAssets, syncIcon }
+tasks.named('preBuild') { dependsOn syncAssets }
+apply from: rootProject.file('icons.gradle')
 
 dependencies {
     implementation rootProject.sdkLibraries

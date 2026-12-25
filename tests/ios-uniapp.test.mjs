@@ -12,6 +12,8 @@ import {
 import { tmpdir } from 'node:os'
 import { join, dirname } from 'node:path'
 import plist from 'plist'
+import { Resvg } from '@resvg/resvg-js'
+import { iosIconSlots, projectInfo } from '../project.mjs'
 import { prepareUniAppIos, verifyUniAppIos } from '../ios/uniapp.mjs'
 import { importUniAppPlugin } from '../uniapp-plugins.mjs'
 
@@ -66,6 +68,42 @@ function fixture(t, plus = {}) {
 		workspace: dir
 	}
 }
+
+test('iOS 保留不同用途的同尺寸图标，并在 SDK 副本中生成完整图标目录', (t) => {
+	const ios = { iphone: {}, ipad: {} }
+	const args = fixture(t, { distribute: { icons: { ios } } })
+	const catalog = 'Assets.xcassets/AppIcon.appiconset'
+	write(join(args.sdkPath, 'HBuilder-Hello', catalog, 'Contents.json'), { images: [] })
+	for (const [key, device, points, scale] of iosIconSlots) {
+		const size = points * scale
+		const file = key + '.png'
+		if (key === 'appstore') ios.appstore = file
+		else ios[device][key.split('.')[1]] = file
+		const color = key === 'iphone.app@2x' ? 'blue' : 'red'
+		const image = new Resvg(
+			`<svg xmlns="http://www.w3.org/2000/svg" width="${size}" height="${size}"><rect width="100%" height="100%" fill="${color}"/></svg>`,
+			{ font: { loadSystemFonts: false } }
+		)
+		writeFileSync(join(args.project, file), image.render().asPng())
+	}
+	const icons = projectInfo(args.project, args.manifest).icons.ios
+	const { hello } = prepareUniAppIos({ ...args, icons })
+	const dir = join(hello, catalog)
+	const { images } = JSON.parse(readFileSync(join(dir, 'Contents.json')))
+	assert.equal(images.length, 18)
+	for (const [size, scale, file] of [
+		['60x60', '2x', 'iphone.app@2x.png'],
+		['40x40', '3x', 'iphone.spotlight@3x.png'],
+		['83.5x83.5', '2x', 'ipad.proapp@2x.png'],
+		['1024x1024', '1x', 'appstore.png']
+	]) {
+		const item = images.find((image) => image.size === size && image.scale === scale)
+		assert.deepEqual(
+			readFileSync(join(dir, item.filename)),
+			readFileSync(join(args.project, file))
+		)
+	}
+})
 
 test('普通 uni-app iOS 在 HBuilder-Hello 副本替换资源、清理调试项和校验 IPA', (t) => {
 	const args = fixture(t)

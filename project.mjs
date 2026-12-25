@@ -18,6 +18,54 @@ export function projectManifest(dir) {
 	return data
 }
 
+const androidSizes = ['xxxhdpi', 'xxhdpi', 'xhdpi', 'hdpi', 'mdpi']
+
+// manifest 键、Xcode 设备类型、点数、倍率。预览和补图优先使用大尺寸应用图标。
+export const iosIconSlots = [
+	['appstore', 'ios-marketing', 1024, 1],
+	['iphone.app@3x', 'iphone', 60, 3],
+	['ipad.proapp@2x', 'ipad', 83.5, 2],
+	['ipad.app@2x', 'ipad', 76, 2],
+	['iphone.app@2x', 'iphone', 60, 2],
+	['ipad.app', 'ipad', 76, 1],
+	['iphone.notification@2x', 'iphone', 20, 2],
+	['iphone.notification@3x', 'iphone', 20, 3],
+	['iphone.settings@2x', 'iphone', 29, 2],
+	['iphone.settings@3x', 'iphone', 29, 3],
+	['iphone.spotlight@2x', 'iphone', 40, 2],
+	['iphone.spotlight@3x', 'iphone', 40, 3],
+	['ipad.notification', 'ipad', 20, 1],
+	['ipad.notification@2x', 'ipad', 20, 2],
+	['ipad.settings', 'ipad', 29, 1],
+	['ipad.settings@2x', 'ipad', 29, 2],
+	['ipad.spotlight', 'ipad', 40, 1],
+	['ipad.spotlight@2x', 'ipad', 40, 2]
+]
+
+function readIcons(dir, keys, platform, shared) {
+	const files = {}
+	let preview
+	const missing = new Set()
+	for (const key of keys) {
+		const [device, name] = key.split('.')
+		for (const group of [platform, shared]) {
+			const path = name ? group?.[device]?.[name] : group?.[device]
+			if (typeof path !== 'string' || !path.trim()) continue
+			const file = resolve(dir, path.trim())
+			if (
+				/\.(png|jpe?g)$/i.test(file) &&
+				statSync(file, { throwIfNoEntry: false })?.isFile()
+			) {
+				files[key] = file
+				if (!name || name.startsWith('app') || name === 'proapp@2x') preview ??= file
+				break
+			}
+			missing.add(path)
+		}
+	}
+	return { files, preview, missing: [...missing] }
+}
+
 export function projectInfo(dir, data = projectManifest(dir)) {
 	const uniAppX =
 		!!(data['uni-app-x'] || (!data['app-plus'] && (data['app-android'] || data['app-ios']))) ||
@@ -25,6 +73,7 @@ export function projectInfo(dir, data = projectManifest(dir)) {
 	const legacy = data['app-plus']?.distribute
 	const android = uniAppX ? data['app-android']?.distribute : legacy?.android
 	const ios = uniAppX ? data['app-ios']?.distribute : legacy?.ios
+	const shared = uniAppX ? data.app?.distribute?.icons : legacy?.icons
 	const tao =
 		data?.appid === '__UNI__A944F1E' && existsSync(join(dir, 'static/image/tao-logo.png'))
 	const id = data?.appid?.replace(/[^a-zA-Z0-9_]/g, '_').toLowerCase()
@@ -37,6 +86,15 @@ export function projectInfo(dir, data = projectManifest(dir)) {
 			android?.packageName ||
 			(tao ? 'dev.taopackx.taounix' : id ? 'dev.taopackx.app' + id : ''),
 		bundle: ios?.bundleId || ios?.bundleid || '',
+		icons: {
+			android: readIcons(dir, androidSizes, uniAppX && android?.icons, shared?.android),
+			ios: readIcons(
+				dir,
+				iosIconSlots.map(([key]) => key),
+				uniAppX && ios?.icons,
+				shared?.ios
+			)
+		},
 		tao
 	}
 }

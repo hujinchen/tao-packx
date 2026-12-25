@@ -142,6 +142,8 @@ ipcMain.handle('project', async (_, dir) => {
 	return { ...projectInfo(dir, source), appid: source.appid }
 })
 
+ipcMain.handle('icon-url', (_, dir, icon) => pathToFileURL(resolve(dir, icon)).href)
+
 ipcMain.handle('credentials', async (_, scope, values) => {
 	const id = createHash('sha256').update(scope).digest('hex')
 	const file = join(app.getPath('userData'), 'credentials-' + id)

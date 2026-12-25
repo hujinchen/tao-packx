@@ -1,0 +1,38 @@
+import java.awt.RenderingHints
+import java.awt.image.BufferedImage
+import javax.imageio.ImageIO
+import groovy.json.JsonSlurper
+
+def config = new File(providers.gradleProperty('nativeDir').get(), 'icons.json')
+def icons = new JsonSlurper().parse(config, 'UTF-8')
+android.defaultConfig.manifestPlaceholders.icon = icons.preview ?
+    '@mipmap/taopackx_launcher' : '@android:drawable/sym_def_app_icon'
+if (!icons.preview) return
+
+def res = layout.buildDirectory.dir('generated/taopackx/launcher').get().asFile
+android.sourceSets.main.res.srcDir(res)
+def syncIcon = tasks.register('syncIcon') {
+    inputs.file(config)
+    inputs.files(icons.files.values(), icons.preview)
+    outputs.dir(res)
+    doLast {
+        [mdpi: 48, hdpi: 72, xhdpi: 96, xxhdpi: 144, xxxhdpi: 192].each { density, size ->
+            def source = new File(icons.files[density] ?: icons.preview)
+            def image = ImageIO.read(source)
+            if (image == null) throw new GradleException("无法读取应用图标：$source")
+            def target = new File(res, "mipmap-$density/taopackx_launcher.png")
+            target.parentFile.mkdirs()
+            if (image.width == size && image.height == size && source.name.toLowerCase().endsWith('.png')) {
+                java.nio.file.Files.copy(source.toPath(), target.toPath(), java.nio.file.StandardCopyOption.REPLACE_EXISTING)
+            } else {
+                def scaled = new BufferedImage(size, size, BufferedImage.TYPE_INT_ARGB)
+                def graphics = scaled.createGraphics()
+                graphics.setRenderingHint(RenderingHints.KEY_INTERPOLATION, RenderingHints.VALUE_INTERPOLATION_BICUBIC)
+                graphics.drawImage(image, 0, 0, size, size, null)
+                graphics.dispose()
+                ImageIO.write(scaled, 'png', target)
+            }
+        }
+    }
+}
+tasks.named('preBuild') { dependsOn syncIcon }

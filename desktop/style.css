@@ -264,6 +264,50 @@ input::placeholder {
 	border: none;
 	height: 100%;
 }
+#icon {
+	display: flex;
+	align-items: center;
+	gap: 10px;
+	border: 1px solid #d7dbe1;
+	border-radius: 8px;
+	padding: 8px 10px;
+}
+#iconPreview,
+#iconPlaceholder {
+	width: 34px;
+	height: 34px;
+	border-radius: 7px;
+	object-fit: contain;
+	flex: none;
+}
+#iconPlaceholder {
+	color: #949ba7;
+	background: #f4f5f7;
+	padding: 7px;
+}
+#iconPreview:not([hidden]) + #iconPlaceholder {
+	display: none;
+}
+#iconName,
+#pickIcon {
+	flex: none;
+}
+#iconSource {
+	white-space: nowrap;
+	overflow: hidden;
+	text-overflow: ellipsis;
+}
+#pickIcon {
+	margin-left: auto;
+	padding: 4px 10px;
+	font-size: 13px;
+	border: 1px solid var(--line);
+	border-radius: 6px;
+}
+#iconHint {
+	color: #ab4e13;
+	overflow-wrap: anywhere;
+}
 .picker button {
 	width: 34px;
 	height: 31px;

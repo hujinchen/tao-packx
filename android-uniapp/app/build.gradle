@@ -6,7 +6,6 @@ def exported = new groovy.json.JsonSlurper().parse(new File(resourcesDir, 'www/m
 def packageName = providers.gradleProperty('packageName').get()
 def appKey = providers.environmentVariable('TAO_PACKX_APPKEY').get()
 def ownSigning = providers.gradleProperty('ownSigning').isPresent()
-def iconFile = providers.gradleProperty('appIcon').orNull
 def plan = gradle.ext.nativePlan
 def json = groovy.json.JsonOutput
 layout.buildDirectory.set(nativeDir.parentFile)
@@ -16,17 +15,6 @@ def syncAssets = tasks.register('syncAppAssets', Sync) {
     from(new File(resourcesDir, 'www')) { into "apps/${exported.id}/www" }
     from(new File(nativeDir, 'assets'))
     into layout.buildDirectory.dir('generated/taopackx/assets')
-}
-def syncIcon = tasks.register('syncIcon', Sync) {
-    if (iconFile) {
-        def ext = file(iconFile).withInputStream { it.read() == 0xff ? 'jpg' : 'png' }
-        inputs.property('iconExtension', ext)
-        from(iconFile) {
-            into 'mipmap-nodpi'
-            rename { "taopackx_launcher.$ext" }
-        }
-    }
-    into layout.buildDirectory.dir('generated/taopackx/res')
 }
 android {
     namespace = packageName
@@ -40,8 +28,7 @@ android {
         versionName exported.version.name
         resValue 'string', 'app_name', exported.name
         ndk { abiFilters.addAll(plan.abis) }
-        manifestPlaceholders = plan.placeholders + ['apk.applicationId': packageName, dcloudAppKey: appKey,
-            icon: iconFile ? '@mipmap/taopackx_launcher' : '@android:drawable/sym_def_app_icon']
+        manifestPlaceholders = plan.placeholders + ['apk.applicationId': packageName, dcloudAppKey: appKey]
         if (plan.hooks) buildConfigField 'String[]', 'UTSHooksClassArray', '{' + plan.hooks.collect { json.toJson(it) }.join(',') + '}'
         if (plan.components) buildConfigField 'String', 'UTSRegisterComponents', json.toJson(json.toJson(plan.components))
     }
@@ -66,7 +53,6 @@ android {
         manifest.srcFile new File(nativeDir, 'AndroidManifest.xml')
         java.srcDir new File(nativeDir, 'java')
         assets.srcDir layout.buildDirectory.dir('generated/taopackx/assets').get().asFile
-        if (iconFile) res.srcDir layout.buildDirectory.dir('generated/taopackx/res').get().asFile
         plan.resourceDirs.each { folder ->
             res.srcDir new File(folder, 'res')
             assets.srcDir new File(folder, 'assets')
@@ -88,7 +74,8 @@ android {
     }
 }
 
-tasks.named('preBuild') { dependsOn syncAssets, syncIcon }
+tasks.named('preBuild') { dependsOn syncAssets }
+apply from: rootProject.file('icons.gradle')
 
 dependencies {
     implementation files(plan.libraries)

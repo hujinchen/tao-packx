@@ -7,9 +7,10 @@ try {
 } catch {
 	saved = {}
 }
-const names = ['packageName', 'bundle', 'profile', 'icon', 'output', 'alias', 'store']
+const names = ['packageName', 'bundle', 'profile', 'output', 'alias', 'store']
 const projects = saved.projects || {}
 let projectKey, projectPath
+let iconOverrides = {}
 const secrets = {
 	rememberAppkey: ['appkey'],
 	rememberPasswords: ['storePassword', 'keyPassword']
@@ -37,6 +38,61 @@ function updatePackageMode() {
 	steps[1].textContent = base ? '生成自定义调试基座' : ios ? '构建并签名 IPA' : '构建 Release APK'
 	$('reveal').hidden = true
 }
+const preview = $('iconPreview')
+const iconHint = $('iconHint')
+let buildIcon
+preview.onload = () => (preview.hidden = false)
+preview.onerror = () => {
+	preview.hidden = true
+	iconHint.hidden = false
+	iconHint.textContent = '无法读取图标，请检查文件或重新选择。'
+}
+async function updateIcon() {
+	const platform = $('platform').value
+	const manifest = projectData?.icons[platform]
+	const custom = iconOverrides[platform]
+	const fallback = manifest?.preview || (projectData?.tao ? 'static/image/tao-logo.png' : '')
+	const path = custom || fallback
+	// 仅单图覆盖时传 --icon，自动模式由打包引擎读取各尺寸。
+	buildIcon = custom || (manifest?.preview ? '' : fallback)
+	$('icon').title = path
+	$('iconName').textContent = custom ? '自定义图标' : path ? '使用项目图标' : '使用默认图标'
+	$('iconSource').textContent =
+		!custom && manifest?.preview
+			? 'manifest.json'
+			: path
+				? path.split(/[\\/]/).at(-1)
+				: 'PNG / JPEG'
+	$('pickIcon').textContent = path ? '更换' : '选择'
+	$('resetIcon').hidden = !custom
+	$('resetIcon').textContent = fallback ? '恢复项目图标' : '恢复默认图标'
+	const missing = !custom && manifest?.missing
+	iconHint.hidden = !missing?.length
+	iconHint.title = missing ? missing.join('\n') : ''
+	if (missing?.length) {
+		const name = missing[0].split(/[\\/]/).at(-1)
+		iconHint.textContent =
+			name +
+			(missing.length > 1 ? ' 等 ' + missing.length + ' 个图标' : '') +
+			' 缺失或格式不支持，' +
+			(path ? '将用可用图标补齐。' : '将使用默认图标。')
+	}
+	preview.hidden = true
+	preview.removeAttribute('src')
+	if (path) preview.src = await api.iconUrl(projectPath, path)
+}
+$('pickIcon').onclick = async () => {
+	const selected = await api.pick('icon', $('icon').title)
+	if (!selected) return
+	iconOverrides[$('platform').value] = selected
+	updateIcon()
+	savePreferences()
+}
+$('resetIcon').onclick = () => {
+	delete iconOverrides[$('platform').value]
+	updateIcon()
+	savePreferences()
+}
 function updatePlatform() {
 	$('allowMissingPlugins').checked = false
 	const ios = $('platform').value === 'ios'
@@ -52,6 +108,7 @@ function updatePlatform() {
 			? 'Android Studio 可选。需准备匹配 HBuilderX 的 DCloud Android 离线 SDK。'
 			: '工具链、缓存和测试密钥保存在工作目录的 .local 下。'
 	updateClassicFields()
+	updateIcon()
 }
 $('platform').onchange = async () => {
 	updatePlatform()
@@ -64,6 +121,7 @@ function config() {
 	const values = Object.fromEntries(names.map((name) => [name, $(name).value.trim()]))
 	return {
 		...values,
+		icon: buildIcon,
 		project: $('project').value.trim(),
 		platform: $('platform').value,
 		home,
@@ -79,7 +137,7 @@ function savePreferences() {
 	if (projectKey && project === projectPath) {
 		saved.project = project
 		projects[projectKey] = Object.fromEntries(names.map((id) => [id, values[id]]))
-		Object.assign(projects[projectKey], { sign: $('sign').checked, online })
+		Object.assign(projects[projectKey], { sign: $('sign').checked, online, iconOverrides })
 	}
 	localStorage.setItem(
 		'preferences',
@@ -395,10 +453,11 @@ async function readProject() {
 	projectKey = data ? JSON.stringify([path, data.appid, data.projectType]) : ''
 	const previous =
 		projects[projectKey] || (!saved.projects && saved.project === path ? saved : {})
+	const oldIcon = data?.tao && previous.icon === 'static/image/tao-logo.png' ? '' : previous.icon
+	iconOverrides = previous.iconOverrides ?? { android: oldIcon, ios: oldIcon }
 	const initial = {
 		packageName: data?.packageName,
 		bundle: data?.bundle,
-		icon: data?.tao ? 'static/image/tao-logo.png' : '',
 		output: defaults.output
 	}
 	for (const id of names) $(id).value = previous[id] ?? initial[id] ?? ''

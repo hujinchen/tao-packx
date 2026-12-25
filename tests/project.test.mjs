@@ -1,6 +1,46 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { verifyApk, validatePackage } from '../project.mjs'
+import { mkdtempSync, rmSync, writeFileSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import { projectInfo, verifyApk, validatePackage } from '../project.mjs'
+
+test('按平台选择可用的应用图标，跳过缺失文件和非应用图标', (t) => {
+	const dir = mkdtempSync(join(tmpdir(), 'packx-icons-'))
+	t.after(() => rmSync(dir, { recursive: true, force: true }))
+	for (const file of ['96.jpg', '144.PNG', '180.jpeg', '192.png', '1024.png', 'icon.svg'])
+		writeFileSync(join(dir, file), '')
+	const icons = {
+		android: { hdpi: 'icon.svg', xhdpi: '96.jpg', xxhdpi: '144.PNG', xxxhdpi: '192.png' },
+		ios: { appstore: '1024.png', iphone: { 'app@3x': '180.jpeg' } }
+	}
+	const classic = { 'app-plus': { distribute: { icons } } }
+	const { android, ios } = projectInfo(dir, classic).icons
+	assert.deepEqual(android.files, {
+		xxxhdpi: join(dir, '192.png'),
+		xxhdpi: join(dir, '144.PNG'),
+		xhdpi: join(dir, '96.jpg')
+	})
+	assert.equal(android.preview, join(dir, '192.png'))
+	assert.deepEqual(android.missing, ['icon.svg'])
+	assert.equal(ios.preview, join(dir, '1024.png'))
+	assert.equal(ios.files['iphone.app@3x'], join(dir, '180.jpeg'))
+	const vapor = {
+		'app-android': { distribute: { icons: { xxxhdpi: 'missing.png', xxhdpi: '144.PNG' } } },
+		'app-ios': { distribute: { icons: { iphone: icons.ios.iphone } } },
+		'app': { distribute: { icons: { android: { xhdpi: '96.jpg' } } } }
+	}
+	const x = projectInfo(dir, vapor).icons
+	assert.equal(x.android.preview, join(dir, '144.PNG'))
+	assert.equal(x.android.files.xhdpi, join(dir, '96.jpg'))
+	assert.deepEqual(x.android.missing, ['missing.png'])
+	assert.equal(x.ios.preview, join(dir, '180.jpeg'))
+	icons.android = { hdpi: 'icon.svg' }
+	icons.ios = { iphone: { 'notification@2x': '96.jpg' } }
+	const empty = projectInfo(dir, classic).icons
+	assert.equal(empty.android.preview, undefined)
+	assert.equal(empty.ios.preview, undefined)
+})
 
 const name = 'dev.taopackx.demo'
 const manifest = {

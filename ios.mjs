@@ -15,7 +15,7 @@ import { homedir } from 'node:os'
 import { parse } from 'jsonc-parser'
 import plist from 'plist'
 import { run, exportApp } from './platform.mjs'
-import { debugBasePath } from './project.mjs'
+import { debugBasePath, iosIconSlots } from './project.mjs'
 import { writeProject } from './ios/xcode.mjs'
 
 const capture = { stdio: 'pipe' }
@@ -456,11 +456,46 @@ export function prepareIos(project, resources, manifest, sdk, dir, debugBase = f
 	}
 }
 
+export function writeAppIcons(dir, { files, preview }) {
+	mkdirSync(dir, { recursive: true })
+	const images = iosIconSlots.map(([key, idiom, points, scale]) => {
+		const size = points * scale
+		const source = files[key] || preview
+		const filename = key + '.png'
+		const target = join(dir, filename)
+		const png = files[key] && readFileSync(source)
+		if (
+			png &&
+			png.toString('ascii', 1, 4) === 'PNG' &&
+			png.readUInt32BE(16) === size &&
+			png.readUInt32BE(20) === size
+		)
+			writeFileSync(target, png)
+		else
+			run('sips', [
+				'-s',
+				'format',
+				'png',
+				'-z',
+				String(size),
+				String(size),
+				source,
+				'--out',
+				target
+			])
+		return { filename, idiom, size: points + 'x' + points, scale: scale + 'x' }
+	})
+	writeFileSync(
+		join(dir, 'Contents.json'),
+		JSON.stringify({ images, info: { author: 'xcode', version: 1 } })
+	)
+}
+
 export async function buildIos({
 	project,
 	bundle,
 	profile,
-	icon,
+	icons,
 	workspace,
 	tool,
 	debugBase = false
@@ -477,8 +512,6 @@ export async function buildIos({
 		Date.now(),
 		debugBase
 	)
-	if (icon && (!existsSync(icon) || !/\.(png|jpe?g)$/i.test(icon)))
-		throw new Error('请指定存在的 PNG 或 JPEG 图标')
 	const sdk = await ensureVaporSdk(join(workspace, '.local'), 'ios', tool.version)
 	const { resources, manifest } = await exportApp(project, 'ios', undefined, tool)
 	if (!/^\d+$/.test(String(manifest.version.code))) throw new Error('iOS versionCode 必须是整数')
@@ -492,30 +525,9 @@ export async function buildIos({
 		CODE_SIGN_IDENTITY: sign.identity,
 		PROVISIONING_PROFILE_SPECIFIER: sign.uuid
 	})
-	if (icon) {
+	if (icons?.preview) {
 		const assets = join(dir, 'Assets.xcassets')
-		const icons = join(assets, 'AppIcon.appiconset')
-		mkdirSync(icons, { recursive: true })
-		run('sips', [
-			'-s',
-			'format',
-			'png',
-			'-z',
-			'1024',
-			'1024',
-			icon,
-			'--out',
-			join(icons, 'icon.png')
-		])
-		writeFileSync(
-			join(icons, 'Contents.json'),
-			JSON.stringify({
-				images: [
-					{ filename: 'icon.png', idiom: 'universal', platform: 'ios', size: '1024x1024' }
-				],
-				info: { author: 'xcode', version: 1 }
-			})
-		)
+		writeAppIcons(join(assets, 'AppIcon.appiconset'), icons)
 		app.resources.push(assets)
 		app.settings.ASSETCATALOG_COMPILER_APPICON_NAME = 'AppIcon'
 	}

@@ -17,7 +17,7 @@ import plist from 'plist'
 import { run } from '../platform.mjs'
 import { inspectUniAppPlugins, pluginsForBuild } from '../uniapp-plugins.mjs'
 import { debugBasePath } from '../project.mjs'
-import { mergePlist, signingInfo } from '../ios.mjs'
+import { mergePlist, signingInfo, writeAppIcons } from '../ios.mjs'
 
 const capture = { stdio: 'pipe' }
 
@@ -229,31 +229,6 @@ function addPlugin(plugin, hello, info, entitlements) {
 	return "  pod '" + id + "', :path => 'PackXPlugins/" + id + "'"
 }
 
-function applyAppIcon(hello, icon) {
-	const catalogs = files(hello, /^Contents\.json$/).filter((p) =>
-		p.includes('AppIcon.appiconset')
-	)
-	if (catalogs.length !== 1) throw new Error('HBuilder-Hello 中未找到唯一的 AppIcon.appiconset')
-	const file = catalogs[0]
-	const data = JSON.parse(readFileSync(file, 'utf8'))
-	for (const [i, item] of data.images.entries()) {
-		const size = Math.round(parseFloat(item.size) * parseFloat(item.scale || '1'))
-		item.filename = 'tao-icon-' + i + '.png'
-		run('sips', [
-			'-s',
-			'format',
-			'png',
-			'-z',
-			String(size),
-			String(size),
-			icon,
-			'--out',
-			join(dirname(file), item.filename)
-		])
-	}
-	writeFileSync(file, JSON.stringify(data))
-}
-
 export function prepareUniAppIos({
 	project,
 	resources,
@@ -264,7 +239,7 @@ export function prepareUniAppIos({
 	workspace,
 	allowMissingPlugins = false,
 	debugBase = false,
-	icon,
+	icons,
 	inspection = inspectUniAppPlugins(project, { platform: 'ios', resources, workspace })
 }) {
 	if (!appKey?.trim()) throw new Error('普通 uni-app iOS 打包需要 DCloud AppKey')
@@ -327,7 +302,14 @@ export function prepareUniAppIos({
 	const apps = join(pandora, 'apps')
 	rmSync(apps, { recursive: true, force: true })
 	cpSync(join(resources, 'www'), join(apps, exported.id, 'www'), { recursive: true })
-	if (icon) applyAppIcon(hello, icon)
+	if (icons?.preview) {
+		const catalogs = files(hello, /^Contents\.json$/).filter(
+			(p) => basename(dirname(p)) === 'AppIcon.appiconset'
+		)
+		if (catalogs.length !== 1)
+			throw new Error('HBuilder-Hello 中未找到唯一的 AppIcon.appiconset')
+		writeAppIcons(dirname(catalogs[0]), icons)
+	}
 	const plus = manifest['app-plus']
 	const ios = plus.distribute?.ios ?? {}
 	const info = readPlist(plistPath)
@@ -454,14 +436,12 @@ export function verifyUniAppIos(app, info, plan, bundle, appKey) {
 }
 
 export async function buildUniAppIos(options) {
-	const { workspace, bundle, profile, icon, appKey } = options
+	const { workspace, bundle, profile, appKey } = options
 	if (process.platform !== 'darwin') throw new Error('iOS 本地打包需要 macOS 和 Xcode')
 	run('xcodebuild', ['-checkFirstLaunchStatus'], capture)
 	run('xcrun', ['--sdk', 'iphoneos', '--show-sdk-path'], capture)
 	if (!profile || !existsSync(resolve(profile)))
 		throw new Error('请选择有效的 .mobileprovision 描述文件')
-	if (icon && (!existsSync(icon) || !/\.(png|jpe?g)$/i.test(icon)))
-		throw new Error('请指定存在的 PNG 或 JPEG 图标')
 	const mobile = plist.parse(run('security', ['cms', '-D', '-i', resolve(profile)], capture))
 	const sign = signingInfo(
 		mobile,

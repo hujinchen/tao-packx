@@ -147,13 +147,25 @@
 								分发。
 							</p>
 						</fieldset>
-						<label for="icon">
-							应用图标
-							<small>可选</small>
-						</label>
-						<div class="picker">
-							<input id="icon" placeholder="选择 PNG 或 JPEG，留空使用默认图标" />
+						<div class="sdk-label">
+							<label for="pickIcon">
+								应用图标
+								<small>可选</small>
+							</label>
+							<button id="resetIcon" type="button" hidden>恢复项目图标</button>
 						</div>
+						<div id="icon">
+							<img id="iconPreview" alt="" hidden />
+							<svg id="iconPlaceholder" viewBox="0 0 24 24" aria-hidden="true">
+								<rect x="3" y="3" width="18" height="18" rx="4" />
+								<circle cx="9" cy="9" r="1.5" />
+								<path d="m4 18 5-5 3 3 4-5 5 5" />
+							</svg>
+							<span id="iconName"></span>
+							<small id="iconSource"></small>
+							<button id="pickIcon" type="button">选择</button>
+						</div>
+						<p id="iconHint" class="hint" role="status" hidden></p>
 						<label>打包类型</label>
 						<div class="segment">
 							<label>

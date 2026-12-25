@@ -100,6 +100,13 @@ async function main() {
 	const icon = values.icon && resolve(project, values.icon)
 	if (icon && (!existsSync(icon) || !/\.(png|jpe?g)$/i.test(icon)))
 		throw new Error('请指定存在的 PNG 或 JPEG 图标')
+	const icons = icon ? { preview: icon, files: {} } : info.icons[values.platform]
+	if (icons.missing?.length)
+		console.warn(
+			'项目图标缺失或格式不支持：' +
+				icons.missing.join('、') +
+				(icons.preview ? '。使用可用图标补齐所需尺寸。' : '。将使用默认图标。')
+		)
 	let sdk
 	const tool = builder(builderPath(info.projectType), host(), info.projectType)
 	if (classic) {
@@ -151,7 +158,7 @@ async function main() {
 			bundle: values.bundle || info.bundle,
 			profile: values.profile,
 			debugBase,
-			icon,
+			icons,
 			workspace
 		}
 		if (classic) {
@@ -231,6 +238,7 @@ async function main() {
 				packageName
 			})
 		: prepareNative(project, resources, manifest, nativeDir, debugBase)
+	writeFileSync(join(nativeDir, 'icons.json'), JSON.stringify(icons))
 	console.log('Android minSdk', native.minSdk, 'ABI', native.abis.join(', '))
 	console.log(
 		'原生插件',
@@ -265,6 +273,7 @@ async function main() {
 			recursive: true,
 			filter: (path) => !/[\\/](build|\.gradle|\.kotlin)$/.test(path)
 		})
+	if (classic) copyFileSync(join(root, 'android/icons.gradle'), join(android, 'icons.gradle'))
 	run(
 		java,
 		[
@@ -278,8 +287,7 @@ async function main() {
 			'-PpackageName=' + packageName,
 			...(classic ? [] : ['-PvaporSdk=' + resolve(sdk)]),
 			...(values.online ? [] : ['--offline']),
-			...(values.sign ? ['-PownSigning=true'] : []),
-			...(icon ? ['-PappIcon=' + icon] : [])
+			...(values.sign ? ['-PownSigning=true'] : [])
 		],
 		{
 			cwd: android,
