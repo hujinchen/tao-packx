@@ -99,6 +99,20 @@ function androidFixture(t) {
 	}
 }
 
+test('普通 Android 桌面入口声明应用名，启动动画使用同一个包内图标', (t) => {
+	const args = androidFixture(t)
+	prepareUniAndroid({ ...args, source: { 'app-plus': {} } })
+	const manifest = readFileSync(join(args.dir, 'AndroidManifest.xml'), 'utf8')
+	const entry = manifest.match(/<activity\s[^>]*android:name="io\.dcloud\.PandoraEntry"[^>]*>/)[0]
+	assert.match(entry, /android:label="@string\/app_name"/)
+	assert.match(entry, /android:icon="@mipmap\/taopackx_launcher"/)
+	const gradle = readFileSync(
+		new URL('../android-uniapp/app/build.gradle', import.meta.url),
+		'utf8'
+	)
+	assert.match(gradle, /resValue 'drawable', 'icon', '@mipmap\/taopackx_launcher'/)
+})
+
 test('Android 原生插件的 placeholder 从项目参数取值，兼容原有占位符和 meta-data', (t) => {
 	const args = androidFixture(t)
 	const id = 'lemonjk-FileSelect'

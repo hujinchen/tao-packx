@@ -1,22 +1,35 @@
 import java.awt.RenderingHints
 import java.awt.image.BufferedImage
+import java.util.zip.ZipFile
 import javax.imageio.ImageIO
 import groovy.json.JsonSlurper
 
 def config = new File(providers.gradleProperty('nativeDir').get(), 'icons.json')
 def icons = new JsonSlurper().parse(config, 'UTF-8')
-android.defaultConfig.manifestPlaceholders.icon = icons.preview ?
-    '@mipmap/taopackx_launcher' : '@android:drawable/sym_def_app_icon'
-if (!icons.preview) return
+def sdk = new File(System.getenv('ANDROID_HOME'), "platforms/android-${android.compileSdk}/android.jar")
 
 def res = layout.buildDirectory.dir('generated/taopackx/launcher').get().asFile
 android.sourceSets.main.res.srcDir(res)
 def syncIcon = tasks.register('syncIcon') {
     inputs.file(config)
-    inputs.files(icons.files.values(), icons.preview)
+    if (icons.preview) inputs.files(icons.files.values(), icons.preview)
+    else inputs.file(sdk)
     outputs.dir(res)
     doLast {
-        [mdpi: 48, hdpi: 72, xhdpi: 96, xxhdpi: 144, xxxhdpi: 192].each { density, size ->
+        def sizes = [mdpi: 48, hdpi: 72, xhdpi: 96, xxhdpi: 144, xxxhdpi: 192]
+        if (!icons.preview) {
+            // 使用 SDK 的默认位图，确保桌面和启动页都能从 APK 内读取。
+            new ZipFile(sdk).withCloseable { jar ->
+                sizes.each { density, size ->
+                    def entry = jar.getEntry("res/mipmap-${density}-v4/sym_def_app_icon.png")
+                    def target = new File(res, "mipmap-$density/taopackx_launcher.png")
+                    target.parentFile.mkdirs()
+                    target.bytes = jar.getInputStream(entry).bytes
+                }
+            }
+            return
+        }
+        sizes.each { density, size ->
             def source = new File(icons.files[density] ?: icons.preview)
             def image = ImageIO.read(source)
             if (image == null) throw new GradleException("无法读取应用图标：$source")

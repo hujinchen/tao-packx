@@ -93,6 +93,11 @@ test('读取导出插件、模块依赖、注册、Maven、资源及清单，保
 	assert.match(readFileSync(join(project, 'AndroidManifest.xml'), 'utf8'), /package=/)
 	assert.doesNotMatch(readFileSync(data.overlay, 'utf8'), /package=/)
 	const main = readFileSync(join(dir, 'AndroidManifest.xml'), 'utf8')
+	const entry = main.match(
+		/<activity\s[^>]*android:name="io\.dcloud\.uniappxv\.UniAppActivity"[^>]*>/
+	)[0]
+	assert.match(entry, /android:label="\$\{appName\}"/)
+	assert.match(entry, /android:icon="@mipmap\/taopackx_launcher"/)
 	assert.equal(main.match(/android.permission.CAMERA/g).length, 1)
 	assert.match(main, /READ_PHONE_STATE.*tools:node="remove"/)
 	put(

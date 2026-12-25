@@ -2,13 +2,15 @@
     xmlns:tools="http://schemas.android.com/tools">
     <application
         android:allowBackup="false"
-        android:icon="${icon}"
+        android:icon="@mipmap/taopackx_launcher"
         android:label="@string/app_name"
         android:theme="@style/DCloudTheme"
         tools:replace="android:allowBackup,android:icon,android:label,android:theme">
         <meta-data android:name="dcloud_appkey" android:value="${dcloudAppKey}" />
         <activity
             android:name="io.dcloud.PandoraEntry"
+            android:label="@string/app_name"
+            android:icon="@mipmap/taopackx_launcher"
             android:configChanges="orientation|keyboardHidden|keyboard|navigation"
             android:exported="true"
             android:hardwareAccelerated="true"

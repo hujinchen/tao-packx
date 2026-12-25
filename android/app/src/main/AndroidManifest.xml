@@ -3,12 +3,14 @@
     <application
         android:name="io.dcloud.uniappxv.UniApplication"
         android:allowBackup="false"
-        android:icon="${icon}"
+        android:icon="@mipmap/taopackx_launcher"
         android:label="${appName}"
         android:theme="@style/Theme.AppCompat.DayNight">
         <meta-data android:name="DCLOUD_UNI_APPID" android:value="${appId}" />
         <activity
             android:name="io.dcloud.uniappxv.UniAppActivity"
+            android:label="${appName}"
+            android:icon="@mipmap/taopackx_launcher"
             android:configChanges="orientation|keyboardHidden|screenSize|mcc|mnc|fontScale|keyboard|smallestScreenSize|screenLayout|uiMode"
             android:exported="true"
             android:theme="@style/Theme.AppCompat.DayNight.NoActionBar"

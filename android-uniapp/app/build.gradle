@@ -27,6 +27,8 @@ android {
         versionCode exported.version.code as int
         versionName exported.version.name
         resValue 'string', 'app_name', exported.name
+        // DCloud 的启动加载动画按名称读取 drawable/icon。
+        resValue 'drawable', 'icon', '@mipmap/taopackx_launcher'
         ndk { abiFilters.addAll(plan.abis) }
         manifestPlaceholders = plan.placeholders + ['apk.applicationId': packageName, dcloudAppKey: appKey]
         if (plan.hooks) buildConfigField 'String[]', 'UTSHooksClassArray', '{' + plan.hooks.collect { json.toJson(it) }.join(',') + '}'
