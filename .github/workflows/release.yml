@@ -64,6 +64,26 @@ jobs:
                       mv "TaoPackX-${GITHUB_REF_NAME#v}-$target" "TaoPackX-$target"
                   done
                   sha256sum TaoPackX-* > SHA256SUMS.txt
-                  gh release create "$GITHUB_REF_NAME" TaoPackX-* SHA256SUMS.txt \
+                  base="$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/releases/download/$GITHUB_REF_NAME"
+                  cat > release-notes.md <<EOF
+                  ## 下载 Tao PackX $GITHUB_REF_NAME
+
+                  | 电脑系统 | 处理器或芯片 | 安装包 |
+                  | --- | --- | --- |
+                  | Windows | Intel / AMD 64 位（x64） | [下载 Windows 版（EXE）]($base/TaoPackX-win-x64.exe) |
+                  | macOS 13 及以上 | Apple M 系列（arm64） | [下载 Mac 版（Apple 芯片，DMG）]($base/TaoPackX-mac-arm64.dmg) |
+                  | macOS 13 及以上 | Intel（x64） | [下载 Mac 版（Intel，DMG）]($base/TaoPackX-mac-x64.dmg) |
+
+                  不确定 Mac 用哪一版？打开苹果菜单 →「关于本机」，看到 Apple M 系列选 Apple 芯片版，看到 Intel 选 Intel 版。
+
+                  安装只需下载上表中对应的一个文件。Assets 中的 Source code 是源码，SHA256SUMS.txt 用于校验下载文件。
+                  EOF
+
+                  gh release create "$GITHUB_REF_NAME" \
+                      "TaoPackX-win-x64.exe#Windows · Intel / AMD 64 位（x64）· EXE 安装包" \
+                      "TaoPackX-mac-arm64.dmg#Mac · Apple M 系列（arm64）· DMG 安装包" \
+                      "TaoPackX-mac-x64.dmg#Mac · Intel（x64）· DMG 安装包" \
+                      "SHA256SUMS.txt#SHA-256 文件校验值（可选）" \
                       --repo "$GITHUB_REPOSITORY" --verify-tag \
-                      --title "Tao PackX $GITHUB_REF_NAME" --generate-notes
+                      --title "Tao PackX $GITHUB_REF_NAME" \
+                      --notes "$(cat release-notes.md)" --generate-notes

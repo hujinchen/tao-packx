@@ -6,9 +6,15 @@ uni-app x Vapor 项目支持 HBuilder V 和 HBuilderX。普通 uni-app Vue2/Vue3
 
 ## 下载桌面版
 
-[Windows x64（EXE）](https://github.com/hujinchen/tao-packx/releases/latest/download/TaoPackX-win-x64.exe) · [Mac Apple 芯片（DMG）](https://github.com/hujinchen/tao-packx/releases/latest/download/TaoPackX-mac-arm64.dmg) · [Mac Intel（DMG）](https://github.com/hujinchen/tao-packx/releases/latest/download/TaoPackX-mac-x64.dmg)
+| 电脑系统        | 处理器或芯片             | 安装包                                                                                                                   |
+| --------------- | ------------------------ | ------------------------------------------------------------------------------------------------------------------------ |
+| Windows         | Intel / AMD 64 位（x64） | [下载 Windows 版（EXE）](https://github.com/hujinchen/tao-packx/releases/latest/download/TaoPackX-win-x64.exe)           |
+| macOS 13 及以上 | Apple M 系列（arm64）    | [下载 Mac 版（Apple 芯片，DMG）](https://github.com/hujinchen/tao-packx/releases/latest/download/TaoPackX-mac-arm64.dmg) |
+| macOS 13 及以上 | Intel（x64）             | [下载 Mac 版（Intel，DMG）](https://github.com/hujinchen/tao-packx/releases/latest/download/TaoPackX-mac-x64.dmg)        |
 
-Mac 需要 macOS 13 或更高版本。可在苹果菜单的「关于本机」里查看芯片类型。[GitHub Releases](https://github.com/hujinchen/tao-packx/releases) 提供各版本的安装包和 `SHA256SUMS.txt` 校验文件。当前 Windows 安装包未签名，Mac 应用仅使用临时签名，未经 Apple 公证，首次打开时系统可能会提示或阻止运行。
+不确定 Mac 用哪一版？打开苹果菜单 →「关于本机」，看到 Apple M 系列选 Apple 芯片版，看到 Intel 选 Intel 版。
+
+[GitHub Releases](https://github.com/hujinchen/tao-packx/releases) 提供各版本的安装包和 `SHA256SUMS.txt` 校验文件。当前 Windows 安装包未签名，Mac 应用仅使用临时签名，未经 Apple 公证，首次打开时系统可能会提示或阻止运行。
 
 ## 打包前准备
 
@@ -193,7 +199,7 @@ git tag v1.1.0
 git push origin v1.1.0
 ```
 
-在 [Actions](https://github.com/hujinchen/tao-packx/actions/workflows/release.yml) 查看进度。GitHub 分别在 Windows 和 macOS 上从标签对应的源码构建，三个安装包齐全后自动创建 Release。发布时去掉文件名中的版本号，让上方下载链接始终指向最新版。本地 `dist/` 不会上传。
+在 [Actions](https://github.com/hujinchen/tao-packx/actions/workflows/release.yml) 查看进度。GitHub 分别在 Windows 和 macOS 上从标签对应的源码构建，三个安装包齐全后自动创建 Release。发布时去掉文件名中的版本号，让上方下载链接始终指向最新版。本地 `dist/` 不会上传。 每个发行版的下载表都指向该版本的安装包，Assets 中也会标明系统、芯片和文件类型。
 
 后续发版先用 `npm version patch --no-git-tag-version` 同步更新 `package.json` 和 `package-lock.json` 的补丁版本，提交后再创建并推送对应的新标签。普通分支推送不会触发发布。
 
