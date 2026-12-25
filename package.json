@@ -4,6 +4,24 @@
 	"productName": "Tao PackX",
 	"description": "uni-app / uni-app x Android / iOS 本地打包工具",
 	"author": "Tao PackX",
+	"license": "MIT",
+	"homepage": "https://github.com/hujinchen/tao-packx",
+	"repository": {
+		"type": "git",
+		"url": "git+https://github.com/hujinchen/tao-packx.git"
+	},
+	"bugs": {
+		"url": "https://github.com/hujinchen/tao-packx/issues"
+	},
+	"keywords": [
+		"uni-app",
+		"uni-app-x",
+		"android",
+		"ios",
+		"electron",
+		"hbuilderx",
+		"local-build"
+	],
 	"main": "desktop/main.mjs",
 	"private": true,
 	"type": "module",

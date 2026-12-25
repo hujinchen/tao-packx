@@ -1,0 +1,61 @@
+name: Bug 反馈
+description: 报告桌面端、命令行或打包问题
+title: '[Bug] '
+labels: [bug]
+body:
+    - type: markdown
+      attributes:
+          value: |
+              请先搜索已有 Issue。涉及凭据泄露等安全问题请查看 [安全反馈指南](https://github.com/hujinchen/tao-packx/blob/master/SECURITY.md)，不要在这里披露细节。
+    - type: input
+      id: version
+      attributes:
+          label: Tao PackX 版本或提交号
+          placeholder: 例如 v1.1.0
+      validations:
+          required: true
+    - type: input
+      id: environment
+      attributes:
+          label: 运行环境
+          description: 请写明电脑系统、芯片、桌面版或命令行、开发工具完整版本和离线 SDK 版本（如有）。
+          placeholder: Windows 11 x64，桌面版，HBuilderX 5.39.2026120809
+      validations:
+          required: true
+    - type: dropdown
+      id: project
+      attributes:
+          label: 项目类型
+          options:
+              - uni-app Vue 2
+              - uni-app Vue 3
+              - uni-app x Vapor
+              - 其他或与项目无关
+      validations:
+          required: true
+    - type: dropdown
+      id: target
+      attributes:
+          label: 打包目标
+          options:
+              - Android APK
+              - iOS IPA
+              - Android 自定义调试基座
+              - iOS 自定义调试基座
+              - 其他或与平台无关
+      validations:
+          required: true
+    - type: textarea
+      id: steps
+      attributes:
+          label: 复现步骤
+          description: 请写明从哪个操作开始、使用了哪些选项或插件。
+      validations:
+          required: true
+    - type: textarea
+      id: result
+      attributes:
+          label: 预期结果和实际表现
+          description: 如有报错，请只贴相关片段。去掉个人路径、AppKey、密码和令牌，不要上传证书、描述文件、完整日志或私有项目。
+      validations:
+          required: true

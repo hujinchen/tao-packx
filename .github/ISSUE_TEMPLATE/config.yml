@@ -1,0 +1,8 @@
+blank_issues_enabled: true
+contact_links:
+    - name: 安全问题反馈
+      url: https://github.com/hujinchen/tao-packx/blob/master/SECURITY.md
+      about: 请先阅读私下反馈说明，避免公开敏感信息。
+    - name: 常见问题
+      url: https://github.com/hujinchen/tao-packx/blob/master/docs/faq.md
+      about: 排查签名、工具链、目录权限和应用启动问题。
