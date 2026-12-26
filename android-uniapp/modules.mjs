@@ -1,6 +1,24 @@
 import { writeFileSync, mkdirSync, readdirSync } from 'node:fs'
 import { join } from 'node:path'
 
+const names = {
+	Camera: 'io.dcloud.js.camera.CameraFeatureImpl',
+	Barcode: 'io.dcloud.feature.barcode2.BarcodeFeatureImpl',
+	VideoPlayer: 'io.dcloud.media.MediaFeatureImpl',
+	OAuth: 'io.dcloud.feature.oauth.OAuthFeatureImpl',
+	Share: 'io.dcloud.share.ShareFeatureImpl',
+	Payment: 'io.dcloud.feature.payment.PaymentFeatureImpl'
+}
+
+export const androidModuleNames = new Set([
+	...Object.keys(names),
+	'Webview-x5',
+	'FacialRecognitionVerify',
+	'Geolocation',
+	'Record',
+	'UniNView'
+])
+
 // 普通 Android 离线 SDK 按功能选择库，不能把示例工程中的全部服务打入应用。
 export function androidModules({
 	sdk,
@@ -58,14 +76,6 @@ export function androidModules({
 		item.setAttribute('value', value)
 		return item
 	}
-	const names = {
-		Camera: 'io.dcloud.js.camera.CameraFeatureImpl',
-		Barcode: 'io.dcloud.feature.barcode2.BarcodeFeatureImpl',
-		VideoPlayer: 'io.dcloud.media.MediaFeatureImpl',
-		OAuth: 'io.dcloud.feature.oauth.OAuthFeatureImpl',
-		Share: 'io.dcloud.share.ShareFeatureImpl',
-		Payment: 'io.dcloud.feature.payment.PaymentFeatureImpl'
-	}
 	const providers = {
 		'payment.alipay': ['AliPay', 'io.dcloud.feature.payment.alipay.AliPay'],
 		'payment.weixin': ['Payment-Weixin', 'io.dcloud.feature.payment.weixin.WeiXinPay'],
@@ -116,7 +126,6 @@ export function androidModules({
 			continue
 		}
 		if (name === 'UniNView') continue
-		if (!Object.hasOwn(names, name)) throw new Error('普通 uni-app Android 未适配模块 ' + name)
 		const feature = register(features, 'feature', name, names[name])
 		if (name === 'VideoPlayer') {
 			include('media-release')

@@ -304,6 +304,15 @@ input::placeholder {
 	border: 1px solid var(--line);
 	border-radius: 6px;
 }
+#bundle[readonly] {
+	background: #f5f6f8;
+}
+#bundleHint {
+	overflow-wrap: anywhere;
+}
+#bundleHint.warning,
+#certificateHint.warning,
+#certificateExpiry.warning,
 #iconHint {
 	color: #ab4e13;
 	overflow-wrap: anywhere;
@@ -380,7 +389,18 @@ input:not([type='radio'], [type='checkbox']):focus,
 	cursor: pointer;
 }
 #actions {
+	display: flex;
+	gap: 10px;
 	padding: var(--space) var(--pad) clamp(16px, 3vh, 28px);
+}
+#preflight,
+#stop {
+	flex: none;
+	padding-inline: 16px;
+	border: 1px solid #d7dbe1;
+}
+#stop {
+	color: #b13314;
 }
 .primary {
 	background: var(--accent);
@@ -395,7 +415,7 @@ input:not([type='radio'], [type='checkbox']):focus,
 	background: #c43e0c;
 }
 #start {
-	width: 100%;
+	flex: 1;
 	height: clamp(42px, 6.35vh, 54px);
 	font-size: 16px;
 }
@@ -491,8 +511,15 @@ li.done:before {
 	color: #606975;
 	flex-shrink: 0;
 }
+#message {
+	margin-right: auto;
+}
+#openBuild,
 #reveal {
-	margin-left: auto;
+	flex: none;
+	padding-inline: 5px;
+}
+#reveal {
 	color: #d6430d;
 }
 #reveal:hover {
@@ -581,6 +608,28 @@ dialog p {
 	margin-right: auto;
 	border: 1px solid var(--line);
 }
+#cacheList {
+	margin-block: 16px;
+	overflow: auto;
+	max-height: 45vh;
+	font-size: 13px;
+	overflow-wrap: anywhere;
+}
+#cacheList > div {
+	display: grid;
+	grid-template-columns: minmax(0, 1fr) max-content 48px;
+	align-items: center;
+	gap: 10px;
+	border-top: 1px solid var(--line);
+	min-height: 48px;
+	padding-block: 6px;
+}
+#cacheList button {
+	color: #ba3e0f;
+}
+#closeCache {
+	margin-left: auto;
+}
 @media (max-height: 710px) {
 	:root {
 		--space: 11px;
@@ -619,6 +668,20 @@ dialog p {
 	color: #245ac1;
 	font-size: 12px;
 	padding: 3px 6px;
+}
+#certificateDetails {
+	margin-top: 8px;
+	font-size: 12px;
+	color: #505966;
+	overflow-wrap: anywhere;
+}
+#certificateDetails summary {
+	cursor: pointer;
+}
+#fingerprints {
+	margin-top: 6px;
+	white-space: pre-line;
+	font-family: monospace;
 }
 #sdkHint {
 	overflow-wrap: anywhere;

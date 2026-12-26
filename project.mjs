@@ -71,23 +71,22 @@ export function projectInfo(dir, data = projectManifest(dir)) {
 		!!(data['uni-app-x'] || (!data['app-plus'] && (data['app-android'] || data['app-ios']))) ||
 		existsSync(join(dir, 'App.uvue'))
 	const legacy = data['app-plus']?.distribute
-	const android = uniAppX ? data['app-android']?.distribute : legacy?.android
 	const ios = uniAppX ? data['app-ios']?.distribute : legacy?.ios
 	const shared = uniAppX ? data.app?.distribute?.icons : legacy?.icons
-	const tao =
-		data?.appid === '__UNI__A944F1E' && existsSync(join(dir, 'static/image/tao-logo.png'))
 	const id = data?.appid?.replace(/[^a-zA-Z0-9_]/g, '_').toLowerCase()
 	return {
 		name: data?.name,
 		version: data?.versionName,
 		projectType: uniAppX ? 'uni-app-x' : 'uni-app',
-		packageName:
-			android?.packagename ||
-			android?.packageName ||
-			(tao ? 'dev.taopackx.taounix' : id ? 'dev.taopackx.app' + id : ''),
+		packageName: id ? 'dev.taopackx.app' + id : '',
 		bundle: ios?.bundleId || ios?.bundleid || '',
 		icons: {
-			android: readIcons(dir, androidSizes, uniAppX && android?.icons, shared?.android),
+			android: readIcons(
+				dir,
+				androidSizes,
+				uniAppX && data['app-android']?.distribute?.icons,
+				shared?.android
+			),
 			ios: readIcons(
 				dir,
 				iosIconSlots.map(([key]) => key),
@@ -95,7 +94,7 @@ export function projectInfo(dir, data = projectManifest(dir)) {
 				shared?.ios
 			)
 		},
-		tao
+		tao: data?.appid === '__UNI__A944F1E' && existsSync(join(dir, 'static/image/tao-logo.png'))
 	}
 }
 
@@ -112,6 +111,23 @@ function checkVersion(source, exported) {
 		(source.versionName && source.versionName !== exported.version?.name)
 	)
 		throw new Error('导出资源版本号与源项目不一致，请重新导出')
+}
+
+const requiredFiles = ['manifest.json', 'app-service.js', 'app-config.js']
+
+export function verifyVaporResources(www) {
+	const missing = requiredFiles.filter(
+		(name) => !statSync(join(www, name), { throwIfNoEntry: false })?.isFile()
+	)
+	const bytes = join(www, 'bytes')
+	if (
+		!statSync(bytes, { throwIfNoEntry: false })?.isDirectory() ||
+		!readdirSync(bytes, { recursive: true, withFileTypes: true }).some(
+			(entry) => entry.isFile() && !entry.name.startsWith('.')
+		)
+	)
+		missing.push('bytes/ 字节码文件')
+	if (missing.length) throw new Error('Vapor 资源缺少 ' + missing.join('、') + '，请重新导出')
 }
 
 export function readExport(
@@ -136,12 +152,7 @@ export function readExport(
 		throw new Error('导出的 AppID 与源项目或资源目录不一致')
 	checkVersion(source, m)
 	const x = m['uni-app-x']
-	if (
-		!x?.vapor ||
-		x.compilerVersion !== runtimeVersion(version) ||
-		!existsSync(join(www, 'bytes')) ||
-		!existsSync(join(www, 'app-service.js'))
-	)
+	if (!x?.vapor || x.compilerVersion !== runtimeVersion(version))
 		throw new Error(
 			'请使用 ' +
 				version +
@@ -150,6 +161,7 @@ export function readExport(
 				' Vapor 字节码，当前编译器版本为 ' +
 				(x?.compilerVersion || '未知')
 		)
+	verifyVaporResources(www)
 	return { resources, manifest: m }
 }
 
@@ -208,8 +220,8 @@ export function uniAppSdk(path, target, version) {
 					'SDK/assets/data/dcloud_properties.xml'
 				]
 	const missing = files.filter((name) => !existsSync(join(root, name)))
-	if (missing.length)
-		throw new Error(
+	if (missing.length) {
+		const error = new Error(
 			'普通 uni-app ' +
 				target +
 				' 离线 SDK 缺少 ' +
@@ -217,6 +229,13 @@ export function uniAppSdk(path, target, version) {
 				'，请选择完整解压目录（--sdk）或解压到 ' +
 				root
 		)
+		if (target === 'android')
+			error.sdkHint =
+				missing.length === files.length
+					? '请将解压后的内容放入所选目录，打开该目录应直接看到 SDK 文件夹。'
+					: '离线 SDK 文件不完整，请重新解压。'
+		throw error
+	}
 	const readme = readdirSync(root).find((name) => /^readme\.(txt|md)$/i.test(name))
 	const metadata = readme ? readFileSync(join(root, readme), 'utf8') : ''
 	const build = /\d+\.\d+\.\d{10}(?:-alpha)?/i
@@ -236,20 +255,33 @@ export function uniAppSdk(path, target, version) {
 }
 
 export function verifyApk(badging, entries, manifest, packageName, native = {}) {
-	const required = ['app-service.js', 'app-config.js', 'manifest.json', 'bytes/']
+	const paths = entries.split(/\r?\n/)
+	const files = new Set(paths)
 	const base = 'assets/apps/' + manifest.id + '/www/'
 	const abis = native.abis ??
 		manifest['app-android'].distribute.abiFilters ?? ['arm64-v8a', 'armeabi-v7a']
 	if (
 		!badging.includes(
-			"package: name='" + packageName + "' versionCode='" + manifest.version.code + "'"
+			"package: name='" +
+				packageName +
+				"' versionCode='" +
+				manifest.version.code +
+				"' versionName='" +
+				manifest.version.name +
+				"'"
 		) ||
 		!badging.includes("launchable-activity: name='io.dcloud.uniappxv.UniAppActivity'") ||
 		badging.includes('application-debuggable') ||
 		(!native.phoneState && badging.includes("name='android.permission.READ_PHONE_STATE'")) ||
-		native.soFiles?.some((path) => !entries.includes('lib/' + path)) ||
-		required.some((name) => !entries.includes(base + name)) ||
-		abis.some((abi) => !entries.includes('lib/' + abi + '/libuniappx.so'))
+		native.soFiles?.some((path) => !files.has('lib/' + path)) ||
+		requiredFiles.some((name) => !files.has(base + name)) ||
+		!paths.some(
+			(path) =>
+				path.startsWith(base + 'bytes/') &&
+				!path.endsWith('/') &&
+				!basename(path).startsWith('.')
+		) ||
+		abis.some((abi) => !files.has('lib/' + abi + '/libuniappx.so'))
 	) {
 		throw new Error('APK 校验失败，请检查包名、版本、启动页、发行资源与 ABI。')
 	}

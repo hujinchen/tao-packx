@@ -45,11 +45,11 @@ test('按平台选择可用的应用图标，跳过缺失文件和非应用图�
 const name = 'dev.taopackx.demo'
 const manifest = {
 	'id': '__UNI__demo',
-	'version': { code: '100' },
+	'version': { code: '100', name: '1.0.7' },
 	'app-android': { distribute: { abiFilters: ['arm64-v8a', 'armeabi-v7a'] } }
 }
 const info =
-	"package: name='dev.taopackx.demo' versionCode='100'\nlaunchable-activity: name='io.dcloud.uniappxv.UniAppActivity'"
+	"package: name='dev.taopackx.demo' versionCode='100' versionName='1.0.7'\nlaunchable-activity: name='io.dcloud.uniappxv.UniAppActivity'"
 const entries = ['app-service.js', 'app-config.js', 'manifest.json', 'bytes/page.bytes']
 	.map((path) => 'assets/apps/__UNI__demo/www/' + path)
 	.concat(['lib/arm64-v8a/libuniappx.so', 'lib/armeabi-v7a/libuniappx.so'])
@@ -61,6 +61,16 @@ test('包名限制为合法的分段标识符', () => {
 		assert.throws(() => validatePackage(bad))
 })
 test('匹配发行入口、资源和两种 ABI', () => verifyApk(info, entries, manifest, name))
+test('Vapor APK 逐行校验真实文件、字节码和版本名', () => {
+	verifyApk(info, entries.replaceAll('\n', '\r\n'), manifest, name)
+	assert.throws(() => verifyApk(info.replace('1.0.7', '0.0.1'), entries, manifest, name))
+	for (const invalid of [
+		entries.replace('app-config.js', 'app-config.js.map'),
+		entries.replace('libuniappx.so', 'libuniappx.so.bak'),
+		entries.replace('bytes/page.bytes', 'bytes/subfolder/')
+	])
+		assert.throws(() => verifyApk(info, invalid, manifest, name))
+})
 test('使用实际 ABI，校验插件 SO 和意外引入的手机状态权限', () => {
 	const native = { abis: ['arm64-v8a'], soFiles: ['arm64-v8a/libtest.so'] }
 	const one = entries.replace('armeabi-v7a', 'ignored') + '\nlib/arm64-v8a/libtest.so'

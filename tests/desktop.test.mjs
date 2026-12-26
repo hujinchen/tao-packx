@@ -59,10 +59,7 @@ test('Windows 与两种 Mac 架构使用对应的 JDK 和 CLI', (t) => {
 	}
 })
 
-test('Java 启动文件存在但缺少 jvm.cfg 或 Gradle CLI 时，工具链未就绪', (t) => {
-	const root = mkdtempSync(join(tmpdir(), 'tao-packx-'))
-	t.after(() => rmSync(root, { recursive: true, force: true }))
-	const platform = host('win32', 'x64')
+function mockToolchain(root, platform) {
 	const tools = toolchain(root, platform)
 	for (const file of [
 		...tools.jdkFiles,
@@ -72,13 +69,26 @@ test('Java 启动文件存在但缺少 jvm.cfg 或 Gradle CLI 时，工具链未
 		tools.zipalign,
 		join(tools.tools, 'lib/apksigner.jar'),
 		join(root, 'android-sdk/platforms/android-36/android.jar'),
-		join(root, 'android-sdk/platform-tools/adb.exe')
+		join(root, 'android-sdk/platform-tools/adb' + platform.exe)
 	]) {
 		mkdirSync(dirname(file), { recursive: true })
 		writeFileSync(file, '')
 	}
+	return tools
+}
+
+test('Java 启动文件存在但缺少 keytool、jvm.cfg 或 Gradle CLI 时，工具链未就绪', (t) => {
+	const root = mkdtempSync(join(tmpdir(), 'tao-packx-'))
+	t.after(() => rmSync(root, { recursive: true, force: true }))
+	const platform = host('win32', 'x64')
+	const tools = mockToolchain(root, platform)
 	assert.equal(toolchain(root, platform).ready, true)
+	const pending = join(root, 'android-sdk/platforms/android-36.packx-installing')
+	writeFileSync(pending, '')
+	assert.equal(toolchain(root, platform).ready, false)
+	rmSync(pending)
 	for (const file of [
+		tools.keytool,
 		join(tools.javaHome, 'lib/jvm.cfg'),
 		join(tools.gradle, 'gradle-gradle-cli-9.2.1.jar')
 	]) {
@@ -86,6 +96,69 @@ test('Java 启动文件存在但缺少 jvm.cfg 或 Gradle CLI 时，工具链未
 		assert.equal(toolchain(root, platform).ready, false)
 		writeFileSync(file, '')
 	}
+})
+
+test('打包前检查不导出、不下载，取消后可重试，风险状态只看实际跳过项', async (t) => {
+	const temp = mkdtempSync(join(tmpdir(), 'packx-task-'))
+	const local = join(temp, '.local')
+	mockToolchain(local, host())
+	writeFileSync(join(temp, 'manifest.json'), '{"appid":"__UNI__CHECK","app-android":{}}')
+	const cli = join(temp, host().mac ? 'Contents/MacOS/cli' : 'cli.exe')
+	mkdirSync(dirname(cli), { recursive: true })
+	writeFileSync(cli, '')
+	mkdirSync(join(temp, 'plugins/about'), { recursive: true })
+	writeFileSync(join(temp, 'plugins/about/package.json'), JSON.stringify({ version: sdkVersion }))
+	const app = await _electron.launch({
+		args: ['.', '--user-data-dir=' + join(temp, 'profile')],
+		env: { ...process.env, HBUILDER_PATH: temp, TAO_PACKX_HOME: temp }
+	})
+	t.after(async () => {
+		await app.close()
+		rmSync(temp, { recursive: true, force: true, maxRetries: 3 })
+	})
+	const page = await app.firstWindow()
+	page.setDefaultTimeout(10000)
+	await page.waitForSelector('#health.ready')
+	await page.fill('#project', temp)
+	await page.keyboard.press('Tab')
+	await page.waitForSelector('#preflight:enabled')
+	await page.fill('#output', cli)
+	await page.click('#preflight')
+	await page.waitForSelector('#status.failed')
+	assert.match(await page.innerText('#log'), /输出目录不可写/)
+	const output = join(temp, 'out-risk-test')
+	await page.fill('#output', output)
+	await page.click('#preflight')
+	await page.waitForSelector('#status.success')
+	assert.match(await page.innerText('#log'), /首次构建时将创建测试签名/)
+	assert.deepEqual(readdirSync(output), [])
+	for (const path of ['unpackage', '.local/downloads', '.local/build'])
+		assert.ok(!existsSync(join(temp, path)))
+
+	// 只替换构建命令，仍通过实际子进程、IPC 和系统取消操作验证结果。
+	await app.evaluate(() => {
+		const child = process.getBuiltinModule('child_process')
+		const spawn = child.spawn
+		const jobs = [
+			'console.log("running"); setTimeout(()=>{},15000)',
+			'process.send({file:"out-risk-test/demo.apk",buildDir:"build",skipped:[]})',
+			'process.send({file:"android_debug_vapor.apk",skipped:["demo"]})'
+		]
+		child.spawn = (program, args, options) => spawn(program, ['-e', jobs.shift()], options)
+		process.getBuiltinModule('module').syncBuiltinESMExports()
+	})
+	await page.click('#start')
+	await page.waitForSelector('#log:has-text("running")')
+	await page.click('#stop')
+	await page.waitForSelector('#message:has-text("已取消打包")')
+	assert.equal(await page.isVisible('#reveal'), false)
+	await page.click('#start')
+	await page.waitForSelector('#status.success:has-text("打包完成，校验通过")')
+	assert.equal(await page.isVisible('#openBuild'), true)
+	await page.check('#debugBase')
+	assert.equal(await page.isVisible('#openBuild'), false)
+	await page.click('#start')
+	await page.waitForSelector('#status.success:has-text("风险打包")')
 })
 
 test('环境设置识别正式版，切换工具后按完整版本恢复普通 SDK', async (t) => {
@@ -130,6 +203,11 @@ test('环境设置识别正式版，切换工具后按完整版本恢复普通 S
 	await page.keyboard.press('Tab')
 	for (const version of [stable, sdkVersion]) {
 		await page.waitForSelector('#start:has-text("选择离线 SDK")')
+		assert.equal(
+			await page.innerText('#sdkHint'),
+			'请将解压后的内容放入所选目录，打开该目录应直接看到 SDK 文件夹。'
+		)
+		assert.match(await page.innerText('#log'), /SDK\/libs\/lib\.5plus\.base-release\.aar/)
 		await page.fill('#sdk', join(temp, 'sdk-' + version))
 		await page.keyboard.press('Tab')
 		await page.waitForSelector('#sdkHint:has-text("已匹配 HBuilderX ' + version + '")')
@@ -239,15 +317,18 @@ test('桌面设置、签名切换、无效路径纠正和失败恢复', async (t
 		assert.equal(await page.isVisible('#androidSigning'), false)
 		assert.equal(await page.isVisible('#androidPackage'), false)
 		assert.equal(await page.isVisible('#iosFields'), true)
-		await page.fill('#bundle', 'com.example.ios')
+		assert.equal(await page.isEditable('#bundle'), false)
 		await page.fill('#profile', join(temp, 'app.mobileprovision'))
+		await page.waitForSelector('#bundleHint:has-text("描述文件")')
 		assert.equal(await page.innerText('li:nth-child(2)'), '构建并签名 IPA')
 		await page.click('#preferences')
 		await page.click('#options .primary')
 		await page.reload()
 		await page.waitForSelector('#health.missing')
 		assert.equal(await page.inputValue('#platform'), 'ios')
-		assert.equal(await page.inputValue('#bundle'), 'com.example.ios')
+		await page.waitForSelector('#bundleHint:has-text("描述文件")')
+		assert.equal(await page.inputValue('#bundle'), '')
+		assert.equal(await page.isEditable('#bundle'), false)
 		await page.selectOption('#platform', 'android')
 		assert.equal(await page.isVisible('#androidPackage'), true)
 		assert.equal(await page.inputValue('#packageName'), 'dev.example.app')
@@ -473,6 +554,193 @@ test('应用图标跟随项目和平台，手动选择可以恢复为最新的 m
 	assert.equal(await page.isVisible('#iconPreview'), false)
 })
 
+test('包名按 AppID 生成，固定描述文件锁定 Bundle ID，通配符允许覆盖与恢复', async (t) => {
+	const temp = mkdtempSync(join(tmpdir(), 'tao-packx-ids-'))
+	const change = (name) =>
+		writeFileSync(
+			join(temp, 'manifest.json'),
+			JSON.stringify({
+				'appid': '__UNI__IDS',
+				name,
+				'app-android': { distribute: { packageName: 'com.demo.' + name } },
+				'app-ios': { distribute: { bundleId: 'org.demo.' + name } }
+			})
+		)
+	change('first')
+	const app = await _electron.launch({
+		args: ['.', '--user-data-dir=' + join(temp, 'profile')],
+		env: { ...process.env, HBUILDER_PATH: join(temp, 'missing'), TAO_PACKX_HOME: temp }
+	})
+	t.after(async () => {
+		await app.close()
+		rmSync(temp, { recursive: true, force: true, maxRetries: 3 })
+	})
+	await app.evaluate(({ ipcMain }) => {
+		ipcMain.removeHandler('pick')
+		ipcMain.handle('pick', () => 'unix.UNIA944F1E.mobileprovision')
+		ipcMain.removeHandler('profile-bundle')
+		ipcMain.handle('profile-bundle', (_, path) => path.replace('.mobileprovision', ''))
+		ipcMain.removeHandler('run')
+		ipcMain.handle('run', (event, action, values) => {
+			event.sender.send('progress', { text: action + ' ' + values.bundle })
+			return { ok: true }
+		})
+	})
+	const page = await app.firstWindow()
+	page.setDefaultTimeout(6000)
+	async function selectIos() {
+		await page.locator('#platform option[value="ios"]').evaluate((el) => (el.disabled = false))
+		await page.selectOption('#platform', 'ios')
+	}
+	await page.waitForSelector('#health.missing')
+	await page.fill('#project', temp)
+	await page.keyboard.press('Tab')
+	await page.waitForSelector('#metadata:has-text("first")')
+	change('second')
+	await page.reload()
+	await page.waitForSelector('#metadata:has-text("second")')
+	assert.equal(await page.inputValue('#packageName'), 'dev.taopackx.app__uni__ids')
+	assert.equal(await page.innerText('#packageSource'), '自动生成')
+	assert.equal(await page.inputValue('#bundle'), 'org.demo.second')
+	await page.fill('#packageName', 'com.custom.demo')
+	await page.keyboard.press('Tab')
+	await page.evaluate(() => {
+		const prefs = JSON.parse(localStorage.preferences)
+		Object.values(prefs.projects)[0].bundle = 'old.bundle'
+		localStorage.preferences = JSON.stringify(prefs)
+	})
+	change('third')
+	await page.reload()
+	await page.waitForSelector('#metadata:has-text("third")')
+	assert.equal(await page.inputValue('#packageName'), 'com.custom.demo')
+	assert.equal(await page.innerText('#packageSource'), '自定义')
+	assert.equal(await page.inputValue('#bundle'), 'org.demo.third')
+	assert.equal(await page.innerText('#resetPackage'), '恢复默认包名')
+	await page.click('#resetPackage')
+	assert.equal(await page.inputValue('#packageName'), 'dev.taopackx.app__uni__ids')
+	assert.equal(await page.isVisible('#resetPackage'), false)
+	await selectIos()
+	assert.equal(await page.isEditable('#bundle'), false)
+	await page.click('#profile + button')
+	await page.waitForSelector('#bundleSource:has-text("来自描述文件")')
+	assert.equal(await page.inputValue('#bundle'), 'unix.UNIA944F1E')
+	assert.equal(await page.isEditable('#bundle'), false)
+	assert.equal(await page.isVisible('#resetBundle'), false)
+	assert.match(await page.innerText('#bundleHint'), /org\.demo\.third.*unix\.UNIA944F1E/)
+	await page.click('#preflight')
+	await page.waitForSelector('#status.success')
+	assert.match(await page.innerText('#log'), /check unix\.UNIA944F1E/)
+	await page.reload()
+	await page.waitForSelector('#metadata:has-text("third")')
+	await selectIos()
+	await page.waitForSelector('#bundleSource:has-text("来自描述文件")')
+	assert.equal(await page.inputValue('#bundle'), 'unix.UNIA944F1E')
+	await page.fill('#profile', '')
+	assert.equal(await page.inputValue('#bundle'), 'org.demo.third')
+	assert.equal(await page.isEditable('#bundle'), false)
+	await page.fill('#profile', '*.mobileprovision')
+	await page.waitForSelector('#bundle:not([readonly])')
+	assert.equal(await page.inputValue('#bundle'), 'old.bundle')
+	await page.click('#resetBundle')
+	assert.equal(await page.inputValue('#bundle'), 'org.demo.third')
+	assert.equal(await page.isVisible('#resetBundle'), false)
+	await page.fill('#profile', 'com.demo.*.mobileprovision')
+	await page.waitForSelector('#bundleHint:has-text("com.demo.*")')
+	assert.equal(await page.inputValue('#bundle'), '')
+	assert.equal(await page.isVisible('#resetBundle'), false)
+	await page.fill('#bundle', 'com.demo.custom')
+	await page.selectOption('#platform', 'android')
+	await selectIos()
+	await page.waitForSelector('#bundle:not([readonly])')
+	assert.equal(await page.inputValue('#bundle'), 'com.demo.custom')
+	await page.evaluate(() => {
+		document.getElementById('message').textContent = '打包完成'
+		document.getElementById('timer').textContent = '01:20'
+		document.querySelector('li').className = 'done'
+	})
+	await page.check('#debugBase')
+	assert.equal(await page.innerText('#message'), '等待开始')
+	assert.equal(await page.innerText('#timer'), '00:00')
+	assert.equal(await page.locator('li.done').count(), 0)
+
+	writeFileSync(
+		join(temp, 'manifest.json'),
+		'{"appid":"__UNI__IDS","name":"empty","app-ios":{"distribute":{}},"app-harmony":{"distribute":{"bundleName":"unix.UNIA944F1E"}}}'
+	)
+	await page.reload()
+	await page.waitForSelector('#metadata:has-text("empty")')
+	await selectIos()
+	await page.waitForSelector('#bundle:not([readonly])')
+	assert.equal(await page.inputValue('#bundle'), 'com.demo.custom')
+	await page.fill('#profile', 'unix.UNIA944F1E.mobileprovision')
+	await page.waitForSelector('#bundleSource:has-text("来自描述文件")')
+	assert.equal(await page.inputValue('#bundle'), 'unix.UNIA944F1E')
+	assert.equal(await page.isVisible('#bundleHint'), false)
+	await page.fill('#profile', '')
+	assert.equal(await page.inputValue('#bundle'), '')
+	await page.fill('#profile', '*.mobileprovision')
+	await page.waitForSelector('#bundle:not([readonly])')
+	for (const value of ['com.demo.custom', 'unix.UNIA944F1E']) {
+		await page.fill('#bundle', value)
+		assert.equal(await page.isVisible('#resetBundle'), false)
+	}
+	await page.reload()
+	await page.waitForSelector('#metadata:has-text("empty")')
+	await selectIos()
+	await page.waitForSelector('#bundle:not([readonly])')
+	assert.equal(await page.inputValue('#bundle'), 'unix.UNIA944F1E')
+	assert.equal(await page.locator('#resetBundle').evaluate((el) => el.hidden), true)
+	await page.selectOption('#platform', 'android')
+	const defaultPackage = await page.inputValue('#packageName')
+	await page.fill('#packageName', 'com.example.custom')
+	assert.equal(await page.innerText('#resetPackage'), '恢复默认包名')
+	await page.click('#resetPackage')
+	assert.equal(await page.inputValue('#packageName'), defaultPackage)
+	assert.equal(await page.innerText('#packageSource'), '自动生成')
+})
+
+test('安卓签名区预览证书指纹和有效期，更换签名时更新', async (t) => {
+	const temp = mkdtempSync(join(tmpdir(), 'packx-cert-'))
+	writeFileSync(join(temp, 'manifest.json'), '{"name":"demo","appid":"one","app-android":{}}')
+	const app = await _electron.launch({
+		args: ['.', '--user-data-dir=' + join(temp, 'profile')],
+		env: { ...process.env, HBUILDER_PATH: join(temp, 'missing'), TAO_PACKX_HOME: temp }
+	})
+	t.after(async () => {
+		await app.close()
+		rmSync(temp, { recursive: true, force: true, maxRetries: 3 })
+	})
+	await app.evaluate(({ ipcMain }) => {
+		ipcMain.removeHandler('android-certificate')
+		const cert = { sha1: 'AB:CD', sha256: '12:34', validTo: '2032-05-01' }
+		ipcMain.handle('android-certificate', (_, home, signing) => {
+			if (!signing) return cert
+			if (signing.storePassword !== 'local-test') throw new Error('请核对证书库密码')
+			return { ...cert, sha256: '56:78' }
+		})
+	})
+	const page = await app.firstWindow()
+	page.setDefaultTimeout(6000)
+	await page.waitForSelector('#health.missing')
+	await page.fill('#project', temp)
+	await page.keyboard.press('Tab')
+	await page.waitForSelector('#certificateDetails:has-text("12:34")')
+	await page.check('#sign')
+	assert.equal(await page.isVisible('#certificateDetails'), false)
+	await page.fill('#store', 'demo.jks')
+	await page.fill('#alias', 'release')
+	await page.fill('#storePassword', 'wrong')
+	await page.keyboard.press('Tab')
+	await page.waitForSelector('#certificateHint:has-text("请核对证书库密码")')
+	await page.fill('#storePassword', 'local-test')
+	await page.keyboard.press('Tab')
+	await page.waitForSelector('#certificateDetails:has-text("56:78")')
+	assert.match(await page.textContent('#certificateDetails'), /2032.*AB:CD.*56:78/s)
+	assert.doesNotMatch(await page.evaluate(() => localStorage.preferences), /local-test|56:78/)
+	await page.check('#test')
+	await page.waitForSelector('#certificateDetails:has-text("12:34")')
+})
+
 test('按项目恢复打包选项，凭据可选加密保存并可忘记', async (t) => {
 	const temp = mkdtempSync(join(tmpdir(), 'tao-packx-remember-'))
 	const first = join(temp, 'first')
@@ -543,4 +811,67 @@ test('按项目恢复打包选项，凭据可选加密保存并可忘记', async
 	assert.equal(await page.inputValue('#appkey'), '')
 	assert.equal(await page.inputValue('#keyPassword'), '')
 	assert.equal(await page.isChecked('#sign'), true)
+})
+
+test('缓存按包名清理并保留测试签名、工具、插件和 SDK 版本记录', async (t) => {
+	const temp = mkdtempSync(join(tmpdir(), 'tao-packx-cache-'))
+	const local = join(temp, '.local')
+	const build = join(local, 'build/android-uniapp/com.example.demo')
+	const archive = join(
+		local,
+		'downloads/android/5.39/Android-uni-app-x-vapor-SDK@101617-5.39.zip'
+	)
+	const keep = [
+		'android-user/debug.keystore',
+		'plugins/demo/package.json',
+		'android-sdk/aapt',
+		'gradle-home/caches/dep.jar',
+		'downloads/android/5.39/sdk.json',
+		'downloads/gradle-backup.zip',
+		'build/other/info.txt',
+		'build/android-uniapp/com.example.demo/notes/keep.txt'
+	]
+	for (const file of [
+		join(build, 'test/native/native.json'),
+		archive,
+		...keep.map((name) => join(local, name))
+	]) {
+		mkdirSync(dirname(file), { recursive: true })
+		writeFileSync(file, 'demo')
+	}
+	const app = await _electron.launch({
+		args: ['.', '--user-data-dir=' + join(temp, 'profile')],
+		env: { ...process.env, HBUILDER_PATH: join(temp, 'missing'), TAO_PACKX_HOME: temp }
+	})
+	t.after(async () => {
+		await app.close()
+		rmSync(temp, { recursive: true, force: true, maxRetries: 3 })
+	})
+	const page = await app.firstWindow()
+	page.setDefaultTimeout(6000)
+	await page.waitForSelector('#health.missing')
+	await app.evaluate(({ shell, dialog }) => {
+		globalThis.removed = []
+		dialog.showMessageBox = async () => ({ response: globalThis.confirmRemoval ? 1 : 0 })
+		shell.trashItem = async (path) => {
+			globalThis.removed.push(path)
+		}
+	})
+	await page.click('#preferences')
+	await page.click('#cache')
+	await page.waitForSelector('#cacheList:has-text("com.example.demo")')
+	const clear = (label) =>
+		page.locator('#cacheList > div').filter({ hasText: label }).locator('button').click()
+	assert.equal(await page.locator('#cacheList button').count(), 2)
+	await clear('com.example.demo')
+	await page.waitForSelector('#cacheList:has-text("com.example.demo")')
+	assert.deepEqual(await app.evaluate(() => globalThis.removed), [])
+	await app.evaluate(() => {
+		globalThis.confirmRemoval = true
+	})
+	await clear('com.example.demo')
+	await clear('下载')
+	await page.waitForSelector('#cacheList button', { state: 'detached' })
+	assert.deepEqual(await app.evaluate(() => globalThis.removed), [join(build, 'test'), archive])
+	for (const path of keep) assert.equal(existsSync(join(local, path)), true)
 })

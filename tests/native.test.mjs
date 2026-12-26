@@ -30,6 +30,7 @@ function fixture(t, distribute = {}) {
 	put('manifest.json', { appid: manifest.id })
 	put(www + 'manifest.json', manifest)
 	put(www + 'app-service.js', '')
+	put(www + 'app-config.js', '')
 	put(www + 'bytes/app.bytes', '')
 	const plugin = (id, name, data) =>
 		put(root + 'uni_modules/' + id + '/utssdk/app-android/' + name, data)
@@ -40,7 +41,16 @@ function fixture(t, distribute = {}) {
 	return { project, dir, put, plugin, plan }
 }
 
-test('项目包名优先，缺省时由 AppID 生成，未导出的插件不参与构建', (t) => {
+test('导出后立即列出缺少的 Vapor 入口和空字节码目录', (t) => {
+	const { project, put } = fixture(t)
+	const www = 'unpackage/resources/app-android/__UNI__123/www/'
+	rmSync(join(project, www, 'app-config.js'))
+	rmSync(join(project, www, 'bytes/app.bytes'))
+	put(www + 'app-config.js.map', '{}')
+	assert.throws(() => readExport(project, 0), /app-config\.js.*bytes/)
+})
+
+test('Android 默认包名只取决于 AppID，未导出的插件不参与构建', (t) => {
 	const { project, put, plan } = fixture(t)
 	put('manifest.json', '{// demo\n"appid":"__UNI__123"}')
 	assert.equal(projectInfo(project).packageName, 'dev.taopackx.app__uni__123')
@@ -48,9 +58,14 @@ test('项目包名优先，缺省时由 AppID 生成，未导出的插件不参�
 		'appid': '__UNI__123',
 		'app-android': { distribute: { packagename: 'com.demo.app' } }
 	})
-	assert.equal(projectInfo(project).packageName, 'com.demo.app')
+	assert.equal(projectInfo(project).packageName, 'dev.taopackx.app__uni__123')
 	put('uni_modules/unused/utssdk/app-android/config.json', 'invalid')
 	assert.deepEqual(plan().plugins, [])
+	put('static/image/tao-logo.png', '')
+	assert.equal(
+		projectInfo(project, { appid: '__UNI__A944F1E' }).packageName,
+		'dev.taopackx.app__uni__a944f1e'
+	)
 })
 
 test('读取导出插件、模块依赖、注册、Maven、资源及清单，保留原始文件', (t) => {

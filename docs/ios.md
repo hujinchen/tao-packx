@@ -2,7 +2,9 @@
 
 [返回首页](../README.md) · [桌面版与环境配置](desktop.md) · [常见问题](faq.md)
 
-仅支持 Mac。先打开完整的 Xcode 26 或更高版本，完成首次配置并安装 iOS 平台组件。确认钥匙串中的签名证书带有私钥。桌面版选 iOS，选择项目后核对 Bundle ID，选择与证书、应用能力及分发方式匹配的描述文件，再点击「开始打包」。
+仅支持 Mac。先打开完整的 Xcode 26 或更高版本，完成首次配置并安装 iOS 平台组件。确认钥匙串中的签名证书带有私钥。
+
+在桌面版切换到 iOS，选好项目后，再选择与证书、应用能力及分发方式匹配的描述文件。固定的 Bundle ID 会自动填入并锁定，优先于项目配置。使用通配符描述文件时，核对或填写符合范围的具体 ID，再点击「开始打包」。
 
 开发包和 Ad Hoc 包只能安装到描述文件登记的设备。App Store 包通过 App Store Connect 分发。 生成[自定义调试基座](desktop.md#生成自定义调试基座)时，请使用可安装到设备的签名，不能使用 App Store 描述文件。
 
@@ -10,16 +12,19 @@
 
 在 Tao PackX 源码根目录运行命令。请先完成[命令行准备](desktop.md#命令行准备)，再按项目类型选择一组命令。
 
+在下方打包命令末尾加 `--check` 可先[检查配置](desktop.md#打包前检查)。保留 `--profile`，工具会读取描述文件并匹配钥匙串中的签名身份。实际打包时才会复制描述文件和归档。
+
+命令行优先使用 `--bundle`，其次读取项目配置。两者都没填时，使用描述文件中的固定 ID。通配符描述文件需要提供具体的 ID。指定值或项目值与描述文件不匹配时，命令行会报错。
+
 ### uni-app x Vapor
 
 ```sh
 node setup.mjs --platform ios
 node packx.mjs /path/to/project --platform ios \
-  --bundle com.example.demo \
   --profile /path/to/app.mobileprovision
 ```
 
-第一行安装 iOS SDK。每次打包都要提供 `--profile`。如果项目已配置 `app-ios.distribute.bundleId` 或 `bundleid`，可以省略 `--bundle`。工具会把描述文件复制到 Mac 的 Provisioning Profiles 目录供 Xcode 签名。
+第一行安装 iOS SDK。项目配置读取 `app-ios.distribute` 下的 `bundleId` 或 `bundleid`。工具会把描述文件复制到 Mac 的 Provisioning Profiles 目录供 Xcode 签名。
 
 ### 普通 uni-app
 
@@ -29,11 +34,10 @@ node packx.mjs /path/to/project --platform ios \
 node setup.mjs --platform ios --project-type uni-app --sdk "/path/to/iOS-SDK-root/SDK"
 node packx.mjs /path/to/project --platform ios \
   --sdk "/path/to/iOS-SDK-root/SDK" \
-  --bundle com.example.demo \
   --profile /path/to/app.mobileprovision
 ```
 
-如果已在 `app-plus.distribute.ios` 下填写 `bundleId` 或 `bundleid`，可省略 `--bundle`。每次都需要 `--profile`。使用第三方原生插件前请先[预检插件](plugins.md)。
+项目配置读取 `app-plus.distribute.ios` 下的 `bundleId` 或 `bundleid`。使用第三方原生插件前请先[预检插件](plugins.md)。
 
 [图标、目录和文件名](desktop.md#图标目录和文件名)
 

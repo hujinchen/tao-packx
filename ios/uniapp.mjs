@@ -1,6 +1,5 @@
 import {
 	constants,
-	copyFileSync,
 	cpSync,
 	existsSync,
 	mkdirSync,
@@ -10,14 +9,12 @@ import {
 	writeFileSync
 } from 'node:fs'
 import { basename, dirname, join, relative, resolve, sep } from 'node:path'
-import { homedir } from 'node:os'
 import { pathToFileURL } from 'node:url'
 import { DOMParser, XMLSerializer } from '@xmldom/xmldom'
 import plist from 'plist'
 import { run } from '../platform.mjs'
-import { inspectUniAppPlugins, pluginsForBuild } from '../uniapp-plugins.mjs'
-import { debugBasePath } from '../project.mjs'
-import { mergePlist, signingInfo, writeAppIcons } from '../ios.mjs'
+import { inspectUniAppPlugins, pluginsForBuild, iosModuleName } from '../uniapp-plugins.mjs'
+import { archiveIos, mergePlist, writeAppIcons } from '../ios.mjs'
 
 const capture = { stdio: 'pipe' }
 
@@ -73,45 +70,9 @@ function modulePlan(plus, inspection, info) {
 		'Audio',
 		'Canvas'
 	])
-	const mapping = {
-		'Camera': 'CameraGallery',
-		'Record': 'Audio',
-		'Gallery': 'CameraGallery',
-		'VideoPlayer': 'Video',
-		'OAuth': 'Oauth',
-		'Webview-x5': null,
-		'UniNView': null
-	}
-	const supported = new Set([
-		'CameraGallery',
-		'Video',
-		'Barcode',
-		'Oauth',
-		'Payment',
-		'Share',
-		'Geolocation',
-		'FacialRecognitionVerify',
-		'Accelerometer',
-		'Contacts',
-		'Messaging',
-		'Proximity',
-		'Fingerprint',
-		'FaceId',
-		'BlueTooth',
-		'Sqlite',
-		'IBeacon',
-		'Log',
-		'File',
-		'XMLHttpRequest',
-		'Zip',
-		'Orientation',
-		'Audio',
-		'Canvas'
-	])
 	for (const key of inspection.modules) {
-		const name = Object.hasOwn(mapping, key) ? mapping[key] : key
-		if (name === null) continue
-		if (!supported.has(name)) throw new Error('普通 uni-app iOS 未适配模块 ' + key)
+		const name = iosModuleName(key)
+		if (!name) continue
 		names.add(name)
 	}
 	if (inspection.nativeUniModules.length || names.has('FacialRecognitionVerify')) names.add('UTS')
@@ -435,30 +396,11 @@ export function verifyUniAppIos(app, info, plan, bundle, appKey) {
 	}
 }
 
-export async function buildUniAppIos(options) {
-	const { workspace, bundle, profile, appKey } = options
-	if (process.platform !== 'darwin') throw new Error('iOS 本地打包需要 macOS 和 Xcode')
-	run('xcodebuild', ['-checkFirstLaunchStatus'], capture)
-	run('xcrun', ['--sdk', 'iphoneos', '--show-sdk-path'], capture)
-	if (!profile || !existsSync(resolve(profile)))
-		throw new Error('请选择有效的 .mobileprovision 描述文件')
-	const mobile = plist.parse(run('security', ['cms', '-D', '-i', resolve(profile)], capture))
-	const sign = signingInfo(
-		mobile,
-		bundle,
-		run('security', ['find-identity', '-v', '-p', 'codesigning'], capture),
-		Date.now(),
-		options.debugBase
-	)
+export function buildUniAppIos(options) {
+	const { bundle, profile, appKey, sign } = options
 	const plan = prepareUniAppIos(options)
 	const { hello, dir, exported } = plan
-	const installed = join(homedir(), 'Library/MobileDevice/Provisioning Profiles')
-	mkdirSync(installed, { recursive: true })
-	copyFileSync(resolve(profile), join(installed, sign.uuid + '.mobileprovision'))
-	const env = { ...process.env }
-	delete env.ELECTRON_RUN_AS_NODE
-	delete env.TAO_PACKX_APPKEY
-	process.send?.({ step: 2 })
+	process.send?.({ step: 2, buildDir: dir })
 	console.log('[2/3] 安装 iOS 模块并通过 Xcode 归档', bundle, sign.method)
 	// 签名仅作用在 app target 上，避免给 Pod 依赖指定主应用描述文件。
 	const signing = {
@@ -489,83 +431,7 @@ app_project.save
 `,
 		{ flag: 'a' }
 	)
-	run('pod', ['install', '--no-repo-update'], { cwd: hello, env })
-	const workspacePath = join(hello, 'HBuilder-Hello.xcworkspace')
-	const archive = join(dir, 'HBuilder-Hello.xcarchive')
-	const exportPath = join(dir, 'export')
-	run(
-		'xcodebuild',
-		[
-			'-workspace',
-			workspacePath,
-			'-scheme',
-			'HBuilder',
-			'-configuration',
-			'Release',
-			'-sdk',
-			'iphoneos',
-			'-destination',
-			'generic/platform=iOS',
-			'-derivedDataPath',
-			join(dir, 'DerivedData'),
-			'-archivePath',
-			archive,
-			'archive'
-		],
-		{ env }
-	)
-	const settings = join(dir, 'ExportOptions.plist')
-	writeFileSync(
-		settings,
-		plist.build({
-			method: sign.method,
-			destination: 'export',
-			signingStyle: 'manual',
-			teamID: sign.team,
-			signingCertificate: sign.identity,
-			provisioningProfiles: { [bundle]: sign.uuid }
-		})
-	)
-	run(
-		'xcodebuild',
-		[
-			'-exportArchive',
-			'-archivePath',
-			archive,
-			'-exportPath',
-			exportPath,
-			'-exportOptionsPlist',
-			settings
-		],
-		{ env }
-	)
-	process.send?.({ step: 3 })
-	console.log('[3/3] 校验 IPA 签名、版本、AppKey、发行资源和原生插件')
-	const ipa = files(exportPath, /\.ipa$/)
-	if (ipa.length !== 1) throw new Error('未找到本次唯一的 IPA 产物')
-	const payload = join(dir, 'verify/Payload')
-	run('ditto', ['-x', '-k', ipa[0], dirname(payload)])
-	const apps = readdirSync(payload).filter((p) => p.endsWith('.app'))
-	if (apps.length !== 1) throw new Error('IPA 主应用结构不正确')
-	const app = join(payload, apps[0])
-	run('codesign', ['--verify', '--deep', '--strict', '--verbose=2', app])
-	verifyUniAppIos(app, readPlist(join(app, 'Info.plist')), plan, bundle, appKey)
-	const skipped = plan.plugins.skipped
-	const file = plan.debugBase
-		? debugBasePath(options.project, 'ios')
-		: join(
-				process.env.TAO_PACKX_OUTPUT || join(workspace, 'output'),
-				[bundle, exported.version.code, sign.method].join('-') +
-					(skipped.length ? '-risk.ipa' : '.ipa')
-			)
-	mkdirSync(dirname(file), { recursive: true })
-	copyFileSync(ipa[0], file)
-	process.send?.({ file })
-	if (skipped.length)
-		console.warn(
-			'风险包：已跳过缺少离线原生实现的插件\n' +
-				skipped.join('\n') +
-				'\n相关功能可能不可用或导致运行时错误'
-		)
-	console.log('普通 uni-app iOS 打包完成', file)
+	const { ipa, binary } = archiveIos({ dir, profile, bundle, sign, hello })
+	verifyUniAppIos(binary, readPlist(join(binary, 'Info.plist')), plan, bundle, appKey)
+	return { ipa, code: exported.version.code, skipped: plan.plugins.skipped }
 }

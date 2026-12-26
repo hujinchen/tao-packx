@@ -41,6 +41,7 @@ test('正式版和未来的 Alpha 使用工具的实际版本，导出编译器�
 	const www = 'unpackage/resources/app-android/__UNI__test/www/'
 	put(www + 'bytes/main.bytes')
 	put(www + 'app-service.js')
+	put(www + 'app-config.js')
 	put(
 		www + 'manifest.json',
 		JSON.stringify({
@@ -88,6 +89,8 @@ test('离线时可共用原 5.38 目录与新版本缓存，不跨版本或平�
 	assert.equal(await ensureVaporSdk(root, 'android', alpha), join(root, old))
 	assert.equal(await ensureVaporSdk(root, 'android', stable), join(root, current))
 	assert.equal(await ensureVaporSdk(root, 'ios', stable), join(root, 'vapor-sdk/ios', stable))
+	put('vapor-sdk/ios/' + stable + '.packx-installing/partial')
+	assert.equal(vaporSdk(root, 'ios', stable).ready, false)
 	assert.equal(fetch.mock.callCount(), 0)
 	assert.equal(vaporSdk(root, 'ios', alpha).ready, false)
 	rmSync(join(root, current, 'plugins/uts-kotlin-compiler-plugin-1.jar'))

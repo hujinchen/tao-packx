@@ -7,9 +7,10 @@ try {
 } catch {
 	saved = {}
 }
-const names = ['packageName', 'bundle', 'profile', 'output', 'alias', 'store']
+const names = ['packageName', 'profile', 'output', 'alias', 'store']
 const projects = saved.projects || {}
 let projectKey, projectPath
+let certificate, certificateRequest
 let iconOverrides = {}
 const secrets = {
 	rememberAppkey: ['appkey'],
@@ -36,7 +37,12 @@ function updatePackageMode() {
 		'仅供 HBuilderX 真机调试。将覆盖项目 unpackage/debug 下的同名基座。' +
 		(ios ? '请使用可在真机安装的描述文件，Safari 调试需开发证书。' : '')
 	steps[1].textContent = base ? '生成自定义调试基座' : ios ? '构建并签名 IPA' : '构建 Release APK'
-	$('reveal').hidden = true
+	$('reveal').hidden = $('openBuild').hidden = true
+	$('timer').textContent = '00:00'
+	$('log').textContent = ''
+	steps.forEach((item) => (item.className = ''))
+	status('等待开始')
+	if (state) updateStart()
 }
 const preview = $('iconPreview')
 const iconHint = $('iconHint')
@@ -93,6 +99,111 @@ $('resetIcon').onclick = () => {
 	updateIcon()
 	savePreferences()
 }
+
+function showCertificate(
+	cert,
+	message = cert === null ? '首次构建后可查看测试证书指纹。' : '',
+	warning = false
+) {
+	certificateRequest = undefined
+	certificate = cert
+	$('certificateHint').hidden = !message
+	$('certificateHint').textContent = message
+	$('certificateHint').classList.toggle('warning', warning)
+	$('certificateDetails').hidden = !cert
+	if (cert) {
+		const expires = new Date(cert.validTo)
+		const expired = expires < Date.now()
+		$('certificateExpiry').classList.toggle('warning', expired)
+		$('certificateExpiry').textContent =
+			'证书指纹 · ' +
+			(expired ? '已过期 ' : '有效期至 ') +
+			expires.toLocaleDateString('zh-CN')
+		$('fingerprints').textContent = `SHA1  ${cert.sha1}\nSHA256  ${cert.sha256}`
+	}
+}
+async function updateCertificate() {
+	if (!projectData || $('platform').value !== 'android') return showCertificate()
+	const signing = $('sign').checked && {
+		store: $('store').value.trim(),
+		alias: $('alias').value.trim(),
+		storePassword: $('storePassword').value
+	}
+	if (signing && (!signing.store || !signing.alias || !signing.storePassword))
+		return showCertificate(null, '填好签名文件、别名和证书库密码后自动读取证书。')
+	showCertificate(null, '正在读取证书…')
+	const request = api.androidCertificate(home, signing)
+	certificateRequest = request
+	try {
+		const cert = await request
+		if (request !== certificateRequest) return
+		showCertificate(cert)
+	} catch (error) {
+		if (request === certificateRequest)
+			showCertificate(null, error.message.replace(/^.*?Error: /, ''), true)
+	}
+}
+const bundle = $('bundle')
+const bundlePattern = new RegExp('^' + bundle.pattern + '$')
+let manualBundle, bundleDefault, profileTask
+async function updateProfile() {
+	const path = $('profile').value.trim()
+	const project = projectData?.bundle || ''
+	const source = $('bundleSource')
+	const hint = $('bundleHint')
+	profileTask = undefined
+	bundleDefault = ''
+	bundle.readOnly = true
+	bundle.value = project
+	bundle.placeholder = '选择描述文件后自动识别'
+	source.textContent = project ? '来自项目' : ''
+	$('resetBundle').hidden = hint.hidden = true
+	hint.textContent = ''
+	if (!path || $('platform').value !== 'ios') return
+
+	source.textContent = '正在识别…'
+	let error
+	const task = api.profileBundle(path).catch((e) => {
+		error = e.message.replace(/^.*?Error: /, '')
+	})
+	profileTask = task
+	const pattern = await task
+	if (task !== profileTask) return
+	if (error) {
+		source.textContent = project ? '来自项目' : ''
+		hint.classList.add('warning')
+		hint.hidden = false
+		hint.textContent = error
+		return
+	}
+	if (!pattern.endsWith('*')) {
+		bundle.value = pattern
+		source.textContent = '来自描述文件'
+		hint.hidden = !project || project === pattern
+		hint.classList.add('warning')
+		if (!hint.hidden)
+			hint.textContent = `项目配置为 ${project}，打包将使用描述文件中的 ${pattern}。`
+		return
+	}
+	const prefix = pattern.slice(0, -1)
+	const matches = (id) => id?.startsWith(prefix) && bundlePattern.test(id)
+	bundleDefault = matches(project) ? project : ''
+	bundle.value = matches(manualBundle) ? manualBundle : bundleDefault
+	bundle.readOnly = false
+	bundle.placeholder = '例如 ' + (prefix || 'com.example.') + 'demo'
+	source.textContent = '通配符 · 可编辑'
+	const conflict = project && !bundleDefault
+	hint.classList.toggle('warning', !!conflict)
+	hint.hidden = false
+	hint.textContent =
+		(conflict ? `项目配置 ${project} 不匹配。` : '') +
+		(prefix ? `请填写符合 ${pattern} 的 Bundle ID。` : '请填写具体的 Bundle ID。')
+	$('resetBundle').hidden = !bundleDefault || bundle.value === bundleDefault
+}
+$('profile').oninput = () => {
+	updatePackageMode()
+	updateProfile()
+}
 function updatePlatform() {
 	$('allowMissingPlugins').checked = false
 	const ios = $('platform').value === 'ios'
@@ -109,9 +220,11 @@ function updatePlatform() {
 			: '工具链、缓存和测试密钥保存在工作目录的 .local 下。'
 	updateClassicFields()
 	updateIcon()
+	updateProfile()
 }
 $('platform').onchange = async () => {
 	updatePlatform()
+	updateCertificate()
 	savePreferences()
 	restoreSecret('rememberAppkey')
 	log((await check()) + '\n')
@@ -119,8 +232,11 @@ $('platform').onchange = async () => {
 updatePlatform()
 function config() {
 	const values = Object.fromEntries(names.map((name) => [name, $(name).value.trim()]))
+	if (values.packageName === projectData?.packageName || !values.packageName)
+		delete values.packageName
 	return {
 		...values,
+		bundle: bundle.value.trim(),
 		icon: buildIcon,
 		project: $('project').value.trim(),
 		platform: $('platform').value,
@@ -135,14 +251,36 @@ function config() {
 function savePreferences() {
 	const { project, platform, online, ...values } = config()
 	if (projectKey && project === projectPath) {
+		const name = $('packageName').value.trim()
+		$('packageSource').textContent = !name ? '' : values.packageName ? '自定义' : '自动生成'
+		$('resetPackage').hidden = !projectData.packageName || name === projectData.packageName
 		saved.project = project
 		projects[projectKey] = Object.fromEntries(names.map((id) => [id, values[id]]))
-		Object.assign(projects[projectKey], { sign: $('sign').checked, online, iconOverrides })
+		Object.assign(projects[projectKey], {
+			bundle: manualBundle,
+			sign: $('sign').checked,
+			online,
+			iconOverrides
+		})
 	}
 	localStorage.setItem(
 		'preferences',
 		JSON.stringify({ project: saved.project, platform, home, ide: saved.ide, sdks, projects })
 	)
+}
+$('resetPackage').onclick = () => {
+	$('packageName').value = projectData.packageName
+	savePreferences()
+}
+bundle.oninput = () => {
+	const id = bundle.value.trim()
+	manualBundle = id && id !== bundleDefault ? id : undefined
+	$('resetBundle').hidden = !bundleDefault || id === bundleDefault
+	savePreferences()
+}
+$('resetBundle').onclick = () => {
+	bundle.value = bundleDefault
+	bundle.oninput()
 }
 function secretScope(id) {
 	if (!projectKey) return ''
@@ -193,7 +331,7 @@ function updateSigning() {
 	$('keys').hidden = $('keys').disabled = !own
 	$('signHint').hidden = projectData?.projectType !== 'uni-app'
 	$('signHint').textContent = own
-		? '请使用申请 AppKey 时登记的证书。打包后可在日志中核对 SHA1。'
+		? '请使用申请 AppKey 时登记的证书，可展开「证书指纹」核对 SHA1。'
 		: '测试签名也要匹配 AppKey。若登记的是自有证书，请切换到「自有签名」，否则应用启动时会报错。'
 }
 function log(text) {
@@ -208,13 +346,25 @@ function status(message, type = '') {
 	$('status').className = type
 }
 
-function renderPlugins({ plugins = [], uts, modules, blocked, warnings = 0, error }) {
+function renderPlugins({
+	plugins = [],
+	uts,
+	modules,
+	blocked,
+	moduleIssues = [],
+	warnings = 0,
+	error
+}) {
 	$('pluginPlatform').textContent = $('platform').value === 'ios' ? 'iOS' : 'Android'
 	const summary = []
 	if (blocked) summary.push(error ? '检测失败' : blocked + ' 项待处理')
 	if (warnings) summary.push(warnings + ' 项提醒')
 	const risk = $('allowMissingPlugins')
-	risk.disabled = !!error || !summary.length || plugins.some((p) => p.issue && !p.skippable)
+	risk.disabled =
+		!!error ||
+		moduleIssues.length > 0 ||
+		!summary.length ||
+		plugins.some((p) => p.issue && !p.skippable)
 	if (risk.disabled) risk.checked = false
 	$('pluginSummary').textContent = risk.checked
 		? '风险打包 · 本次跳过缺失插件'
@@ -234,17 +384,19 @@ function renderPlugins({ plugins = [], uts, modules, blocked, warnings = 0, erro
 		local.hidden = true
 		return
 	}
-	$('nativeTitle').textContent = blocked + ' 个原生插件需要处理'
-	$('nativeHint').textContent = plugins.some((p) => p.skippable)
-		? '免费插件从市场下载离线包，解压后导入。付费插件请向作者索取授权离线包。'
-		: '请修正下方配置，或重新导入完整的离线包。'
+	$('nativeTitle').textContent = blocked + ' 项需要处理'
+	$('nativeHint').textContent = moduleIssues.length
+		? '请调整项目模块配置，或改用 HBuilderX 云打包。'
+		: plugins.some((p) => p.skippable)
+			? '免费插件从市场下载离线包，解压后导入。付费插件请向作者索取授权离线包。'
+			: '请修正下方配置，或重新导入完整的离线包。'
 	$('utsTitle').textContent = warnings + ' 个加密 UTS 插件'
 	$('readyHint').textContent = uts.length
 		? '打包时会检查 HBuilderX 导出的 UTS 原生入口。'
 		: plugins.length
 			? '已找到原生库和注册配置。'
 			: '当前平台没有需要导入的第三方插件。'
-	const count = plugins.length + uts.length - blocked - warnings
+	const count = plugins.filter((p) => !p.issue).length + uts.length - warnings
 	local.hidden = !count && !modules.length
 	local.open = !summary.length
 	$('localSummary').textContent = [
@@ -266,6 +418,7 @@ function renderPlugins({ plugins = [], uts, modules, blocked, warnings = 0, erro
 		$(list).append(item)
 		return item
 	}
+	for (const issue of moduleIssues) row('missingPlugins', '模块兼容性', issue)
 	for (const { id, name, cloud, issue, imported, skippable } of plugins) {
 		const detail = []
 		if (name !== id) detail.push(id)
@@ -348,8 +501,9 @@ function showBuilder(environment) {
 		? builder.kind +
 			' ' +
 			builder.version +
+			(environment.iosTools ? ' · ' + environment.iosTools : '') +
 			(error
-				? ' · ' + error
+				? ' · ' + (environment.sdkHint || error)
 				: vaporReady === undefined
 					? ''
 					: vaporReady
@@ -360,8 +514,7 @@ function showBuilder(environment) {
 let checkId = 0
 async function check() {
 	const request = ++checkId
-	$('start').disabled = true
-	const ios = $('platform').value === 'ios'
+	$('preflight').disabled = $('start').disabled = true
 	const values = config()
 	const classic = values.projectType === 'uni-app'
 	const options = {
@@ -390,7 +543,7 @@ async function check() {
 	}
 	if (classic) {
 		$('sdkHint').textContent = !state.sdkReady
-			? state.error
+			? state.sdkHint || state.error
 			: '已匹配 HBuilderX ' + state.builder.version
 		$('sdk').value = state.sdk || sdks[values.platform] || ''
 		if (state.sdkReady && sdks[values.platform] === state.sdk) {
@@ -405,23 +558,10 @@ async function check() {
 			? '待下载 Vapor SDK'
 			: '环境就绪'
 		: '环境待配置'
-	$('start').querySelector('span').textContent = state.blocked
-		? '处理插件问题'
-		: missingSdk
-			? '选择离线 SDK'
-			: state.error
-				? ios
-					? '配置 iOS 环境'
-					: '配置开发工具'
-				: !state.tools
-					? '安装工具链'
-					: state.allowMissing
-						? '风险打包'
-						: values.debugBase
-							? '生成调试基座'
-							: '开始打包'
+	updateStart()
 	$('start').type = ready && !state.blocked ? 'submit' : 'button'
 	showBuilder(state)
+	$('preflight').disabled = running || !projectData
 	$('start').disabled = running
 	if (state.blocked) return report.error || '插件预检未通过，请在「管理插件」中处理后再打包。'
 	if (ready && state.allowMissing) return '风险打包已启用，缺失插件不会接入此 APK/IPA。'
@@ -430,19 +570,30 @@ async function check() {
 	return (
 		state.error ||
 		(!state.tools
-			? ios
-				? classic
-					? '普通 uni-app 需准备 HBuilderX、iOS 离线 SDK、Xcode 和 CocoaPods。'
-					: '首次使用需下载 iOS Vapor SDK，约 742 MB。'
-				: '首次使用需联网安装 JDK、Gradle 和 Android SDK，约 900 MB。'
-			: missingSdk
-				? '请从 DCloud 官方下载页下载并解压匹配的离线 SDK，再选择解压目录。'
-				: '环境就绪，等待开始打包。')
+			? '首次使用需联网安装 JDK、Gradle 和 Android SDK，约 900 MB。'
+			: '环境就绪，等待开始打包。')
 	)
+}
+function updateStart() {
+	$('start').querySelector('span').textContent = state.blocked
+		? '处理插件问题'
+		: state.missingSdk
+			? '选择离线 SDK'
+			: state.error
+				? $('platform').value === 'ios'
+					? '配置 iOS 环境'
+					: '配置开发工具'
+				: !state.tools
+					? '安装工具链'
+					: state.allowMissing
+						? '风险打包'
+						: $('debugBase').checked
+							? '生成调试基座'
+							: '开始打包'
 }
 async function readProject() {
 	const path = $('project').value.trim()
-	$('start').disabled = true
+	$('preflight').disabled = $('start').disabled = true
 	let error
 	const data = await api.project(path).catch((e) => {
 		error = e.message.replace(/^.*?Error: /, '')
@@ -450,17 +601,24 @@ async function readProject() {
 	if ($('project').value.trim() !== path) return
 	projectData = data
 	projectPath = path
+	$('certificateDetails').open = false
+	$('packageSource').textContent = ''
+	$('resetPackage').hidden = true
+	$('resetPackage').title = data?.packageName || ''
+	$('resetBundle').title = data?.bundle || ''
+	$('resetBundle').textContent = '与项目不同 · 恢复项目配置'
 	projectKey = data ? JSON.stringify([path, data.appid, data.projectType]) : ''
 	const previous =
 		projects[projectKey] || (!saved.projects && saved.project === path ? saved : {})
+	manualBundle = previous.bundle
 	const oldIcon = data?.tao && previous.icon === 'static/image/tao-logo.png' ? '' : previous.icon
 	iconOverrides = previous.iconOverrides ?? { android: oldIcon, ios: oldIcon }
 	const initial = {
 		packageName: data?.packageName,
-		bundle: data?.bundle,
 		output: defaults.output
 	}
-	for (const id of names) $(id).value = previous[id] ?? initial[id] ?? ''
+	for (const id of names) $(id).value = previous[id] || initial[id] || ''
+	showCertificate()
 	$('online').checked = previous.online ?? true
 	$(previous.sign ? 'sign' : 'test').checked = true
 	if (!saved.ide && (ide === defaults.ide || ide === defaults.hx))
@@ -480,11 +638,8 @@ async function readProject() {
 		saved.projects = projects
 		savePreferences()
 	}
-	const [hint] = await Promise.all([
-		check(),
-		restoreSecret('rememberAppkey'),
-		restoreSecret('rememberPasswords')
-	])
+	restoreSecret('rememberPasswords').then(updateCertificate)
+	const [hint] = await Promise.all([check(), restoreSecret('rememberAppkey')])
 	log((error || hint) + '\n')
 }
 $('project').oninput = () => $('project').setCustomValidity('')
@@ -498,9 +653,11 @@ for (const picker of document.querySelectorAll('.picker')) {
 	button.innerHTML = '<svg><use href="#folder"/></svg>'
 	button.onclick = async () => {
 		const selected = await api.pick(field.id, field.value)
-		if (!selected || selected === field.value) return
+		if (!selected || (selected === field.value && field.id !== 'profile')) return
 		field.value = selected
-		field.dispatchEvent(new Event('change', { bubbles: true }))
+		field.dispatchEvent(
+			new Event(field.id === 'profile' ? 'input' : 'change', { bubbles: true })
+		)
 		if (field.id === 'home') field.oninput()
 	}
 	picker.append(button)
@@ -554,12 +711,50 @@ $('ide').onchange = $('home').onchange = async () => {
 }
 $('home').oninput = () => ($('install').textContent = '安装或检查工具链')
 $('cancel').onclick = () => $('environment').close()
+$('closeCache').onclick = () => $('cacheDialog').close()
+$('cache').onclick = async () => {
+	const path = $('home').value.trim()
+	$('cacheHome').textContent = path
+	$('cacheDialog').showModal()
+	const list = $('cacheList')
+	const empty = '当前目录暂无可统计的缓存。'
+	const showError = (error) => {
+		list.textContent = error.message.replace(/^.*?Error: /, '')
+	}
+	list.textContent = '正在统计占用…'
+	const items = await api.cache(path).catch(showError)
+	if (!items || path !== $('cacheHome').textContent) return
+	list.textContent = items.length ? '' : empty
+	for (const item of items) {
+		const row = document.createElement('div')
+		const name = document.createElement('span')
+		name.textContent = item.label
+		name.title = item.id || item.label
+		const mb = item.bytes / 1024 / 1024
+		row.append(name, mb >= 1024 ? (mb / 1024).toFixed(1) + ' GB' : Math.ceil(mb) + ' MB')
+		if (item.id) {
+			const clear = document.createElement('button')
+			clear.textContent = '清理'
+			clear.setAttribute('aria-label', '清理' + item.label)
+			clear.onclick = async () => {
+				const removed = await api.cache(path, item.id).catch(showError)
+				if (!removed) return
+				if (!removed.buildDir) $('openBuild').hidden = true
+				row.remove()
+				if (!list.children.length) list.textContent = empty
+			}
+			row.append(clear)
+		}
+		list.append(row)
+	}
+}
 async function saveEnvironment() {
 	home = $('home').value.trim()
 	ide = $('ide').value.trim()
 	saved.ide = ide
 	$('environment').close()
 	savePreferences()
+	updateCertificate()
 	log((await check()) + '\n')
 }
 $('options').onsubmit = (event) => {
@@ -572,23 +767,33 @@ $('install').onclick = async () => {
 	await run('setup')
 }
 $('form').oninput = ({ target }) => {
+	if (['store', 'alias', 'storePassword'].includes(target.id)) showCertificate()
 	if (names.includes(target.id)) savePreferences()
 }
 $('form').onchange = ({ target }) => {
 	const { id } = target
-	if (target.name === 'packageMode') {
-		updatePackageMode()
-		void check()
-	}
+	if (target.name === 'packageMode') updatePackageMode()
 	if (target.name === 'sign') updateSigning()
 	if (target.name === 'sign' || id === 'online' || names.includes(id)) savePreferences()
-	if (target.name === 'sign' || id === 'store' || id === 'alias')
-		restoreSecret('rememberPasswords')
+	if (target.name === 'sign' || id === 'store' || id === 'alias') {
+		showCertificate()
+		restoreSecret('rememberPasswords').then(updateCertificate)
+	}
+	if (id === 'storePassword') updateCertificate()
 	for (const [box, fields] of Object.entries(secrets))
 		if (id === box || ($(box).checked && fields.includes(id))) void saveSecret(box)
 }
 $('sign').onchange = () =>
 	requestAnimationFrame(() => ($('fields').scrollTop = $('fields').scrollHeight))
+$('preflight').onclick = () => run('check')
+$('stop').onclick = async () => {
+	$('stop').disabled = true
+	status('正在停止任务…', 'working')
+	if (!(await api.cancelTask()) && running) {
+		$('stop').disabled = false
+		status('任务仍在运行，请查看日志', 'working')
+	}
+}
 $('start').onclick = (event) => {
 	if (state.blocked || state.error || !state.tools || state.missingSdk) {
 		event.preventDefault()
@@ -603,15 +808,20 @@ $('form').onsubmit = (event) => {
 	if ($('start').type === 'submit' && !$('start').disabled) run('build')
 }
 $('reveal').onclick = () => api.reveal()
+$('openBuild').onclick = () =>
+	api.openBuild().then((error) => {
+		if (error) log(error + '\n')
+	})
 $('clearLog').onclick = () => ($('log').textContent = '')
 $('copyLog').onclick = async () => {
 	await navigator.clipboard.writeText($('log').textContent)
 	$('feedback').textContent = '已复制'
 	setTimeout(() => ($('feedback').textContent = ''), 1500)
 }
-api.onProgress(({ text, step }) => {
+api.onProgress(({ text, step, certificate: checked }) => {
 	if (text) log(text)
-	if (step) {
+	if (checked !== undefined) showCertificate(checked)
+	if (step && !$('stop').disabled) {
 		steps.forEach(
 			(item, i) => (item.className = i + 1 < step ? 'done' : i + 1 === step ? 'active' : '')
 		)
@@ -619,18 +829,26 @@ api.onProgress(({ text, step }) => {
 	}
 })
 async function run(action) {
-	if (running) return
+	const pending = profileTask
+	await pending
+	if (running || pending !== profileTask) return
+	if (action !== 'setup') {
+		const id = $('platform').value === 'ios' ? bundle : $('packageName')
+		if (!id.reportValidity()) return
+	}
 	running = true
 	const setup = action === 'setup'
+	const checking = action === 'check'
+	const task = setup ? '安装' : checking ? '检查' : '打包'
 	const values = config()
 	savePreferences()
 	if (values.projectType === 'uni-app') {
 		values.sdk = state.sdk
 		if (!setup) {
 			values.allowMissingPlugins = state.allowMissing
-			$('allowMissingPlugins').checked = false
+			if (!checking) $('allowMissingPlugins').checked = false
 			values.appkey = $('appkey').value.trim()
-			if (!$('rememberAppkey').checked) $('appkey').value = ''
+			if (!checking && !$('rememberAppkey').checked) $('appkey').value = ''
 		}
 	}
 	if (!setup && values.platform === 'android' && $('sign').checked) {
@@ -639,13 +857,17 @@ async function run(action) {
 			storePassword: $('storePassword').value,
 			keyPassword: $('keyPassword').value
 		})
-		if (!$('rememberPasswords').checked) $('storePassword').value = $('keyPassword').value = ''
+		if (!checking && !$('rememberPasswords').checked)
+			$('storePassword').value = $('keyPassword').value = ''
 	}
-	$('reveal').hidden = true
+	$('reveal').hidden = $('openBuild').hidden = true
 	$('start').disabled = $('fields').disabled = $('preferences').disabled = true
 	$('platform').disabled = true
+	$('preflight').hidden = true
+	$('stop').disabled = false
+	$('stop').textContent = '取消' + task
 	$('log').textContent = ''
-	$('start').querySelector('span').textContent = setup ? '正在准备环境…' : '正在打包…'
+	$('start').querySelector('span').textContent = setup ? '正在准备环境…' : '正在' + task + '…'
 	steps.forEach((item) => (item.className = ''))
 	status(setup ? '正在检查和安装工具链…' : '正在检查打包配置…', 'working')
 	const begin = Date.now()
@@ -659,7 +881,10 @@ async function run(action) {
 	const clock = setInterval(tick, 1000)
 	try {
 		await Promise.all(Object.keys(secrets).map(saveSecret))
+		$('stop').hidden = false
 		const result = await api.run(action, values)
+		$('openBuild').hidden = !result.buildDir
+		$('openBuild').title = result.buildDir || ''
 		if (result.workspaceError) {
 			status('工作目录不可写，请查看运行日志中的解决办法', 'failed')
 			log(
@@ -672,16 +897,19 @@ async function run(action) {
 						: '3. 退出 Tao PackX，右键点击应用图标，选择「以管理员身份运行」。\n')
 			)
 		} else if (result.canceled) {
-			status('已取消打包，缺失插件详见日志')
+			status('已取消' + task)
+			log('\n已取消' + task + '。\n')
+		} else if (result.ok && checking) {
+			status('本地配置检查通过，详情见日志', 'success')
 		} else if (result.ok) {
 			status(
 				setup
 					? '工具链已就绪'
 					: values.debugBase
-						? result.risk
+						? result.skipped.length
 							? '调试基座已生成，请核对风险打包日志'
 							: '调试基座已生成，校验通过'
-						: result.file?.includes('-risk')
+						: result.skipped.length
 							? '风险包完成，基础校验通过'
 							: '打包完成，校验通过',
 				'success'
@@ -692,19 +920,40 @@ async function run(action) {
 				$('reveal').title = result.file
 			}
 		} else {
-			status(setup ? '安装失败，请查看日志' : '打包失败，请查看日志', 'failed')
+			status(task + '失败，请查看日志', 'failed')
+			const output = $('log').textContent
+			if (/No cached version|available for offline mode/i.test(output))
+				log('\n缺少离线依赖。请勾选「允许 Gradle 联网下载依赖」后重试。\n')
+			else if (/No space left on device|ENOSPC|not enough space on the disk/i.test(output))
+				log('\n磁盘空间不足。请在环境设置中查看缓存占用，或更换工作目录。\n')
+			else if (/SDK location not found|lib[\\/]jvm.cfg/i.test(output))
+				log('\n请打开「环境设置」，重新检查 Android 工具链。\n')
 		}
 	} catch (error) {
 		log(error.message.replace(/^.*?Error: /, '') + '\n')
 		status('请检查配置后重试', 'failed')
 	} finally {
 		clearInterval(clock)
+		$('stop').hidden = true
+		$('preflight').hidden = false
 		tick()
 		steps.forEach((item) => item.classList.remove('active'))
 		$('fields').disabled = $('preferences').disabled = running = false
 		$('platform').disabled = false
-		const hint = await check()
-		if (setup && state.error) log(hint + '\n')
+		if (setup || (action === 'build' && !$('sign').checked && !certificate)) updateCertificate()
+		if (
+			setup ||
+			state.allowMissing ||
+			state.vaporReady === false ||
+			state.error ||
+			!state.tools
+		) {
+			const hint = await check()
+			if (setup && state.error) log(hint + '\n')
+		} else {
+			updateStart()
+			$('start').disabled = false
+		}
 	}
 }
 await readProject()

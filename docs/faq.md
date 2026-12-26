@@ -20,7 +20,20 @@ Android 打包提示找不到 `lib/jvm.cfg` 时，在「环境设置」点击「
 
 ## 在哪里查看构建记录
 
-工作目录的 `.local/` 保存工具链、缓存、测试密钥和构建记录。Android 签名报告在 `.local/build/<包名>/<test 或 signed>/signature.log`，iOS 工程和归档在 `.local/build/ios/<Bundle ID>/`。这些文件可能含密钥和第三方配置，请勿公开。
+桌面端任务结束后点「构建目录」。如果在创建原生工程前就失败了，请看运行日志。下面的路径都相对于工作目录的 `.local/build/`。
+
+| 项目          | 正式包                          | 自定义调试基座                       |
+| ------------- | ------------------------------- | ------------------------------------ |
+| Vapor Android | `<包名>/<签名>/`                | `<包名>/<签名>-base/`                |
+| 普通 Android  | `android-uniapp/<包名>/<签名>/` | `android-uniapp/<包名>/<签名>-base/` |
+| Vapor iOS     | `ios/<Bundle ID>/`              | `ios-base/<Bundle ID>/`              |
+| 普通 iOS      | `ios-uniapp/<Bundle ID>/`       | `ios-uniapp-base/<Bundle ID>/`       |
+
+Android 的 `<签名>` 为 `test` 或 `signed`。实际跳过插件时追加 `-risk`，例如 `test-risk-base/`。签名报告为该目录内的 `signature.log`。iOS 目录保存工程和归档。这些文件可能含签名和第三方配置，请勿公开。清理旧记录请用[缓存管理](desktop.md#取消任务与管理缓存)。
+
+## iOS 环境检查失败
+
+两类项目都要求 Xcode 26 或更高版本。打开「环境设置」查看失败的命令和原因。普通 uni-app 如果在 `pod --version` 时报 Ruby 或 Gem 错误，请对照日志中的路径，在启动 Tao PackX 的环境中检查 `which pod`、`ruby -v` 和 `pod --version`。从桌面和终端启动时可能会使用不同的 Ruby。
 
 ## 插件预检有提醒，还能打包吗？
 

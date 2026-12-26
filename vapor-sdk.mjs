@@ -10,6 +10,7 @@ import {
 } from 'node:fs'
 import { join } from 'node:path'
 import { runtimeVersion } from './project.mjs'
+import { extractArchive } from './platform.mjs'
 
 // 保存已验证的官方发布记录，官网转入网盘历史版本后仍可使用原直链。
 const releases = {
@@ -84,13 +85,36 @@ export function vaporSdk(local, target, version) {
 			].every((prefix) =>
 				jars.some((file) => file.startsWith(prefix) && file.endsWith('.jar'))
 			)
-	return { root, ready, folder }
+	return { root, ready: ready && !existsSync(folder + '.packx-installing'), folder }
 }
 
-async function digest(file) {
+export async function digest(file) {
 	const hash = createHash('sha256')
 	for await (const chunk of createReadStream(file)) hash.update(chunk)
 	return hash.digest('hex')
+}
+
+export function download(url, zip) {
+	execFileSync(
+		'curl',
+		[
+			'-fsSL',
+			'--proto',
+			'=https',
+			'--retry',
+			'2',
+			'--connect-timeout',
+			'20',
+			'--speed-limit',
+			'1024',
+			'--speed-time',
+			'40',
+			'-o',
+			zip,
+			url
+		],
+		{ stdio: 'inherit', windowsHide: true }
+	)
 }
 
 export async function ensureVaporSdk(local, target, version) {
@@ -142,38 +166,15 @@ export async function ensureVaporSdk(local, target, version) {
 		zip = legacy
 	if (zip !== legacy && (!existsSync(zip) || !expected || (await digest(zip)) !== expected)) {
 		console.log('下载 Vapor SDK', version, name)
-		execFileSync(
-			'curl',
-			[
-				'-fsSL',
-				'--proto',
-				'=https',
-				'--retry',
-				'2',
-				'--connect-timeout',
-				'20',
-				'--speed-limit',
-				'1024',
-				'--speed-time',
-				'40',
-				'-o',
-				zip,
-				base + paths[target] + name
-			],
-			{ stdio: 'inherit', windowsHide: true }
-		)
+		download(base + paths[target] + name, zip)
 		const actual = await digest(zip)
 		if (expected && actual !== expected) throw new Error(name + ' SHA-256 校验失败，已停止解压')
 		if (!expected) expected = actual
 	}
 	console.log('安装 Vapor SDK', target, version)
-	mkdirSync(folder, { recursive: true })
 	const ios = target === 'ios'
 	const entry = ios ? 'uni-app-x-sdk-vapor-ios/SDK' : name.slice(0, -4)
-	execFileSync('tar', ['-xf', zip, '-C', folder, '--strip-components', ios ? '2' : '1', entry], {
-		stdio: 'inherit',
-		windowsHide: true
-	})
+	extractArchive(zip, folder, ios ? 2 : 1, entry)
 	if (!vaporSdk(local, target, version).ready)
 		throw new Error('Vapor SDK ' + version + ' 缺少运行库或构建插件，请核对原生模板兼容性')
 	if (!releases[version]) writeFileSync(record, JSON.stringify({ name, sha256: expected }))

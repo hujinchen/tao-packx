@@ -11,6 +11,51 @@ import {
 import { dirname, join, resolve } from 'node:path'
 import { createHash } from 'node:crypto'
 import { readConfig } from './native.mjs'
+import { androidModuleNames } from './android-uniapp/modules.mjs'
+
+const iosMapping = {
+	'Camera': 'CameraGallery',
+	'Record': 'Audio',
+	'Gallery': 'CameraGallery',
+	'VideoPlayer': 'Video',
+	'OAuth': 'Oauth',
+	'Webview-x5': null,
+	'UniNView': null
+}
+const iosSupported = new Set([
+	'CameraGallery',
+	'Video',
+	'Barcode',
+	'Oauth',
+	'Payment',
+	'Share',
+	'Geolocation',
+	'FacialRecognitionVerify',
+	'Accelerometer',
+	'Contacts',
+	'Messaging',
+	'Proximity',
+	'Fingerprint',
+	'FaceId',
+	'BlueTooth',
+	'Sqlite',
+	'IBeacon',
+	'Log',
+	'File',
+	'XMLHttpRequest',
+	'Zip',
+	'Orientation',
+	'Audio',
+	'Canvas'
+])
+
+export function iosModuleName(key) {
+	return Object.hasOwn(iosMapping, key)
+		? iosMapping[key]
+		: iosSupported.has(key)
+			? key
+			: undefined
+}
 
 function artifacts(dir, platform, libraries, sources = []) {
 	const android = platform === 'android'
@@ -91,7 +136,7 @@ export function importUniAppPlugin(project, { platform, workspace, id, folder })
 
 // 源码预检不能用旧的 unpackage 判断本次有哪些 UTS 插件参与构建。
 export function previewUniAppPlugins(project, options) {
-	const { modules, nativePlugins, missing } = inspectUniAppPlugins(project, options)
+	const { modules, nativePlugins, missing, moduleIssues } = inspectUniAppPlugins(project, options)
 	const dir = join(project, 'uni_modules')
 	const uts = []
 	if (existsSync(dir)) {
@@ -116,7 +161,8 @@ export function previewUniAppPlugins(project, options) {
 			cloud: !!config.__plugin_info__?.isCloud
 		})),
 		uts,
-		blocked: missing.length,
+		moduleIssues,
+		blocked: missing.length + moduleIssues.length,
 		warnings: uts.filter((item) => item.encrypted).length
 	}
 }
@@ -130,7 +176,16 @@ export function inspectUniAppPlugins(
 	if (!source['app-plus'] && (source['uni-app-x'] || source['app-android'] || source['app-ios']))
 		throw new Error('项目不是普通 uni-app，manifest.json 缺少 app-plus')
 
-	const issues = []
+	const modules = Object.keys(plus.modules ?? {})
+	const moduleIssues = modules
+		.filter((key) =>
+			platform === 'ios' ? iosModuleName(key) === undefined : !androidModuleNames.has(key)
+		)
+		.map(
+			(key) =>
+				'普通 uni-app ' + (platform === 'ios' ? 'iOS' : 'Android') + ' 未适配模块 ' + key
+		)
+	const issues = [...moduleIssues]
 	const nativePlugins = []
 	for (const [id, config] of Object.entries(plus.nativePlugins ?? {})) {
 		if (!/^[\w-][\w.-]*$/.test(id)) throw new Error('原生插件 ID 不合法 ' + id)
@@ -199,13 +254,15 @@ export function inspectUniAppPlugins(
 		}
 	}
 	return {
-		modules: Object.keys(plus.modules ?? {}),
+		modules,
+		moduleIssues,
 		nativeUniModules,
 		nativePlugins,
 		missing: nativePlugins.filter((plugin) => plugin.missing),
 		issues,
 		canSkip:
 			issues.length > 0 &&
+			!moduleIssues.length &&
 			[...nativePlugins, ...nativeUniModules].every((item) => !item.issue || item.skippable),
 		ready: !issues.length
 	}

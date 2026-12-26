@@ -11,8 +11,11 @@ permissions:
 
 jobs:
     check:
-        name: Windows checks
-        runs-on: windows-latest
+        strategy:
+            matrix:
+                os: [windows-latest, macos-latest]
+        name: ${{ matrix.os }} checks
+        runs-on: ${{ matrix.os }}
         steps:
             - uses: actions/checkout@v7
               with:

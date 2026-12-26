@@ -1,5 +1,6 @@
-import { ensureVaporSdk } from './vapor-sdk.mjs'
-import { existsSync, mkdirSync, copyFileSync, writeFileSync, cpSync } from 'node:fs'
+import { ensureVaporSdk, vaporSdk } from './vapor-sdk.mjs'
+import { randomUUID } from 'node:crypto'
+import { existsSync, copyFileSync, writeFileSync, cpSync, renameSync, rmSync } from 'node:fs'
 import { resolve, join, dirname } from 'node:path'
 import { parseArgs } from 'node:util'
 import { once } from 'node:events'
@@ -13,11 +14,20 @@ import {
 	sdkDirectory,
 	uniAppSdk
 } from './project.mjs'
-import { run, exportApp, toolchain, builder, builderPath, host } from './platform.mjs'
+import {
+	run,
+	exportApp,
+	toolchain,
+	builder,
+	builderPath,
+	host,
+	probeDirectory,
+	androidCertificate
+} from './platform.mjs'
 import { prepareNative, verifyRegistration } from './native.mjs'
 
 const root = import.meta.dirname
-const workspace = process.env.TAO_PACKX_HOME || root
+const workspace = resolve(process.env.TAO_PACKX_HOME || root)
 const local = join(workspace, '.local')
 
 async function main() {
@@ -26,6 +36,7 @@ async function main() {
 		options: {
 			'platform': { type: 'string', default: 'android' },
 			'check-plugins': { type: 'boolean' },
+			'check': { type: 'boolean' },
 			'allow-missing-plugins': { type: 'boolean' },
 			'sdk': { type: 'string' },
 			'appkey': { type: 'string' },
@@ -41,7 +52,7 @@ async function main() {
 	})
 	if (values.help || positionals.length !== 1) {
 		console.log(
-			'Android: node packx.mjs <项目目录> [--package dev.taopackx.demo] [--icon 项目内.png] [--online] [--sign]\niOS (Mac): node packx.mjs <项目目录> --platform ios --bundle com.example.demo --profile app.mobileprovision [--icon 项目内.png]'
+			'Android: node packx.mjs <项目目录> [--package dev.taopackx.demo] [--icon 项目内.png] [--online] [--sign]\niOS (Mac): node packx.mjs <项目目录> --platform ios --profile app.mobileprovision [--bundle com.example.demo] [--icon 项目内.png]'
 		)
 		console.log(
 			'普通 uni-app 另需 HBuilderX、--sdk <离线 SDK 解压目录>、--appkey <AppKey>（或使用 TAO_PACKX_APPKEY）'
@@ -49,6 +60,7 @@ async function main() {
 		console.log(
 			'只预检普通 uni-app 插件：node packx.mjs <项目目录> --check-plugins [--platform android|ios]'
 		)
+		console.log('--check 只检查本地打包配置、输出目录和签名信息，不下载、不导出、不构建')
 		console.log('允许缺失第三方原生插件继续构建：--allow-missing-plugins（风险包）')
 		console.log(
 			'--debug-base 生成自定义调试基座，覆盖项目 unpackage/debug 下的同名基座，仅供真机调试'
@@ -68,8 +80,10 @@ async function main() {
 	const classic = info.projectType === 'uni-app'
 	if (values['allow-missing-plugins'] && !classic)
 		throw new Error('--allow-missing-plugins 仅用于普通 uni-app 项目')
-	if (values['check-plugins']) {
-		if (!classic) throw new Error('插件预检仅适用于普通 uni-app')
+	if (values['check-plugins'] && !classic) throw new Error('插件预检仅适用于普通 uni-app')
+	if (values.check && values['check-plugins'])
+		throw new Error('--check 已包含插件预检，请单独使用其中一个选项')
+	if (classic) {
 		const { previewUniAppPlugins } = await import('./uniapp-plugins.mjs')
 		const report = previewUniAppPlugins(project, {
 			platform: values.platform,
@@ -77,6 +91,7 @@ async function main() {
 			source
 		})
 		console.log('已声明的官方模块', report.modules.join('、') || '无')
+		for (const issue of report.moduleIssues) console.error('模块兼容性', issue)
 		for (const plugin of report.plugins)
 			console.log(plugin.id, plugin.issue || (plugin.imported ? '已导入' : '项目内已配置'))
 		for (const item of report.uts)
@@ -93,8 +108,23 @@ async function main() {
 			report.warnings,
 			'项。实际以本次导出为准。'
 		)
-		if (report.blocked || report.warnings) process.exitCode = 1
-		return
+		if (values['check-plugins']) {
+			if (report.blocked || report.warnings) process.exitCode = 1
+			return
+		}
+		if (
+			report.moduleIssues.length ||
+			report.plugins.some(
+				(p) => p.issue && (!p.skippable || !values['allow-missing-plugins'])
+			)
+		)
+			throw new Error('插件或官方模块预检未通过，请处理上方问题。')
+	} else if (values.platform === 'android') {
+		const { resolveModules } = await import('./modules.mjs')
+		resolveModules(source['app-android']?.distribute?.modules)
+	} else {
+		const { resolveIosModules } = await import('./ios.mjs')
+		resolveIosModules(source['app-ios']?.distribute?.modules)
 	}
 	const appkey = (values.appkey ?? process.env.TAO_PACKX_APPKEY)?.trim()
 	const icon = values.icon && resolve(project, values.icon)
@@ -115,9 +145,61 @@ async function main() {
 			values.platform,
 			tool.version
 		)
-		if (!appkey)
-			throw new Error('普通 uni-app 需要 DCloud AppKey，请设置 TAO_PACKX_APPKEY 或 --appkey')
 	} else if (values.sdk || values.appkey) throw new Error('--sdk 和 --appkey 仅用于普通 uni-app')
+	if (!source.appid) throw new Error('请在 manifest.json 中填写 AppID')
+	const baseFile = debugBase && debugBasePath(project, values.platform, info.projectType)
+	const output = baseFile
+		? dirname(baseFile)
+		: resolve(process.env.TAO_PACKX_OUTPUT || join(workspace, 'output'))
+	try {
+		probeDirectory(output)
+	} catch (error) {
+		throw new Error(
+			(debugBase ? '调试基座目录' : '输出目录') +
+				'不可写，请检查目录和权限：' +
+				output +
+				'（' +
+				error.code +
+				'）'
+		)
+	}
+	console.log('开发工具', tool.kind, tool.version, 'AppID', source.appid)
+	console.log('输出目录可写', output)
+	function checkOnly() {
+		if (classic && !appkey)
+			throw new Error('普通 uni-app 需要 DCloud AppKey，请设置 TAO_PACKX_APPKEY 或 --appkey')
+		if (!values.check) return false
+		if (!classic && !vaporSdk(local, values.platform, tool.version).ready)
+			console.log('打包时需联网下载匹配的 Vapor SDK')
+		console.log('本地配置检查通过，实际资源和依赖将在构建时验证。')
+		return true
+	}
+	function deliver(artifact, name, skipped = []) {
+		const file =
+			baseFile ||
+			join(
+				output,
+				name +
+					(skipped.length ? '-risk' : '') +
+					(values.platform === 'ios' ? '.ipa' : '.apk')
+			)
+		// 同目录写完再替换，取消或复制失败时保留上一次成功的包。
+		const temp = join(output, '.tao-packx-' + randomUUID() + '.tmp')
+		try {
+			copyFileSync(artifact, temp)
+			renameSync(temp, file)
+		} finally {
+			rmSync(temp, { force: true })
+		}
+		if (skipped.length)
+			console.warn(
+				'风险包：已跳过缺少离线原生实现的插件\n' +
+					skipped.join('\n') +
+					'\n相关功能可能不可用或导致运行时错误'
+			)
+		process.send?.({ file, skipped })
+		console.log('打包完成，用时 ' + ((Date.now() - begin) / 1000).toFixed(1) + ' 秒', file)
+	}
 	let allowMissingPlugins = values['allow-missing-plugins']
 	async function checkExportedPlugins(resources) {
 		const { inspectUniAppPlugins } = await import('./uniapp-plugins.mjs')
@@ -152,22 +234,25 @@ async function main() {
 			throw new Error(
 				'iOS 请使用 --bundle 和 --profile；--package、--sign、--online 仅用于 Android'
 			)
-		const { buildIos, checkXcode } = await import('./ios.mjs')
-		const config = {
-			project,
-			bundle: values.bundle || info.bundle,
-			profile: values.profile,
-			debugBase,
-			icons,
-			workspace
-		}
+		const { buildIos, checkXcode, checkIosSigning } = await import('./ios.mjs')
+		console.log(await checkXcode(classic))
+		const { profile } = values
+		const { bundle, ...sign } = await checkIosSigning({
+			profile,
+			bundle: values.bundle ?? (info.bundle || undefined),
+			debugBase
+		})
+		console.log('iOS 签名匹配', bundle, sign.method)
+		if (checkOnly()) return
+		const config = { project, bundle, profile, debugBase, icons, workspace }
+		let result
 		if (classic) {
-			checkXcode(true)
 			const { buildUniAppIos } = await import('./ios/uniapp.mjs')
 			const { resources } = await exportApp(project, 'ios', source, tool)
 			const inspection = await checkExportedPlugins(resources)
 			if (!inspection) return
-			await buildUniAppIos({
+			result = buildUniAppIos({
+				sign,
 				...config,
 				resources,
 				manifest: source,
@@ -176,7 +261,8 @@ async function main() {
 				inspection,
 				allowMissingPlugins
 			})
-		} else await buildIos({ ...config, tool })
+		} else result = await buildIos({ ...config, tool, sign })
+		deliver(result.ipa, [bundle, result.code, sign.method].join('-'), result.skipped)
 		return
 	}
 	if (values.bundle || values.profile)
@@ -205,21 +291,43 @@ async function main() {
 			'请先在环境设置中安装工具链，命令行可执行 node setup.mjs' +
 				(classic ? ' --project-type uni-app' : '')
 		)
+	console.log('Android 包名', packageName, values.sign ? '自有签名' : '测试签名')
+	const cert = await androidCertificate(
+		local,
+		values.sign && {
+			store: process.env.TAO_PACKX_STORE,
+			alias: process.env.TAO_PACKX_ALIAS,
+			storePassword: process.env.TAO_PACKX_STORE_PASSWORD
+		}
+	)
+	process.send?.({ certificate: cert })
+	if (cert) {
+		console.log(
+			'证书 SHA1',
+			cert.sha1,
+			'\n证书 SHA256',
+			cert.sha256,
+			'\n有效期至',
+			cert.validTo
+		)
+	} else console.log('首次构建时将创建测试签名，完成后可查看证书指纹。')
+	if (classic) console.log('请自行核对 AppKey 与 AppID、包名和证书 SHA1 的绑定。')
+	if (checkOnly()) return
 	if (!classic) sdk = await ensureVaporSdk(local, 'android', tool.version)
 	const env = { ...process.env }
 	delete env.ELECTRON_RUN_AS_NODE
 	if (classic) env.TAO_PACKX_APPKEY = appkey
 	else delete env.TAO_PACKX_APPKEY
 	const { resources, manifest } = await exportApp(project, 'android', source, tool)
-	const inspection = classic && (await checkExportedPlugins(resources))
+	const inspection = classic ? await checkExportedPlugins(resources) : null
 	if (classic && !inspection) return
-	const signing = (values.sign ? 'signed' : 'test') + (allowMissingPlugins ? '-risk' : '')
+	const signing = values.sign ? 'signed' : 'test'
 	const build = join(
 		local,
 		'build',
 		classic ? 'android-uniapp' : '',
 		packageName,
-		signing + (debugBase ? '-base' : '')
+		signing + (inspection?.issues.length ? '-risk' : '') + (debugBase ? '-base' : '')
 	)
 	const nativeDir = join(build, 'native')
 	const uni = classic && (await import('./android-uniapp/native.mjs'))
@@ -248,13 +356,7 @@ async function main() {
 		'SO',
 		native.soFiles.length
 	)
-	if (allowMissingPlugins && native.skippedPlugins?.length)
-		console.warn(
-			'风险包：已跳过缺少离线原生实现的插件\n' +
-				native.skippedPlugins.join('\n') +
-				'\n相关功能可能不可用或导致运行时错误'
-		)
-	process.send?.({ step: 2 })
+	process.send?.({ step: 2, buildDir: build })
 	console.log(
 		'[2/3]',
 		manifest.name,
@@ -307,14 +409,7 @@ async function main() {
 	if (!classic) verifyRegistration(nativeDir, native.plugins)
 	const report = run(
 		java,
-		[
-			'-jar',
-			join(tools, 'lib/apksigner.jar'),
-			'verify',
-			'--verbose',
-			...(classic ? ['--print-certs'] : []),
-			apk
-		],
+		['-jar', join(tools, 'lib/apksigner.jar'), 'verify', '--verbose', '--print-certs', apk],
 		{
 			stdio: ['ignore', 'pipe', 'inherit']
 		}
@@ -327,11 +422,11 @@ async function main() {
 			.replace(/^(WARNING: META-INF\/.*not protected by signature.*|Signer #.*)$/gm, '')
 			.trim()
 	)
-	if (classic) {
+	if (classic || !values.sign) {
 		const sha1 = report.match(/Signer #1 certificate SHA-1 digest: ([\da-f]+)/i)?.[1]
 		if (sha1)
 			console.log(
-				'请核对 DCloud AppKey 绑定信息',
+				classic ? '请核对 DCloud AppKey 绑定信息' : '测试签名',
 				manifest.id,
 				packageName,
 				'证书 SHA1',
@@ -363,21 +458,17 @@ async function main() {
 			packageName,
 			native
 		)
-	const file = debugBase
-		? debugBasePath(project, 'android', info.projectType)
-		: join(
-				process.env.TAO_PACKX_OUTPUT || join(workspace, 'output'),
-				[packageName, manifest.version.code, signing].join('-') + '.apk'
-			)
-	mkdirSync(dirname(file), { recursive: true })
-	copyFileSync(apk, file)
-	process.send?.({ file })
-	console.log('打包完成，用时 ' + ((Date.now() - begin) / 1000).toFixed(1) + ' 秒', file)
+	deliver(apk, [packageName, manifest.version.code, signing].join('-'), native.skippedPlugins)
 }
 
 try {
 	await main()
 } catch (error) {
-	console.error('打包失败', error.message)
+	console.error(
+		process.argv.includes('--check') || process.argv.includes('--check-plugins')
+			? '检查失败'
+			: '打包失败',
+		error.message
+	)
 	process.exitCode = 1
 }

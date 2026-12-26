@@ -23,7 +23,7 @@ test('识别普通 uni-app、JSONC manifest 和两种开发工具', (t) => {
 	)
 	assert.equal(projectManifest(project).appid, '__UNI__classic')
 	assert.equal(projectInfo(project).projectType, 'uni-app')
-	assert.equal(projectInfo(project).packageName, 'com.example.classic')
+	assert.equal(projectInfo(project).packageName, 'dev.taopackx.app__uni__classic')
 
 	const hv = join(root, 'HBuilderV')
 	put(
@@ -31,13 +31,16 @@ test('识别普通 uni-app、JSONC manifest 和两种开发工具', (t) => {
 		JSON.stringify({ nameShort: 'HBuilderV', hbuilderxVersion: sdkVersion })
 	)
 	put(join(hv, 'HBuilderV.exe'))
-	assert.equal(builder(hv, host('win32'), 'uni-app-x').kind, 'HBuilder V')
+	assert.equal(builder(hv, host('win32', 'x64'), 'uni-app-x').kind, 'HBuilder V')
 
 	const hx = join(root, 'HBuilderX')
 	put(join(hx, 'plugins/about/package.json'), JSON.stringify({ version: sdkVersion }))
 	put(join(hx, 'cli.exe'))
-	assert.equal(builder(hx, host('win32'), 'uni-app').kind, 'HBuilderX')
-	assert.throws(() => builder(hv, host('win32'), 'uni-app'), /普通 uni-app 请使用 HBuilderX/)
+	assert.equal(builder(hx, host('win32', 'x64'), 'uni-app').kind, 'HBuilderX')
+	assert.throws(
+		() => builder(hv, host('win32', 'x64'), 'uni-app'),
+		/普通 uni-app 请使用 HBuilderX/
+	)
 })
 
 test('普通 uni-app APK 禁止解压原生库时提示启动白屏风险', () => {

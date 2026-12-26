@@ -8,6 +8,8 @@ Windows x64 和 Mac 均可构建。桌面版选 Android，选择项目并核对�
 
 在 Tao PackX 源码根目录运行命令。请先完成[命令行准备](desktop.md#命令行准备)，再按项目类型选择一组命令。
 
+只想[检查配置](desktop.md#打包前检查)时，在打包命令末尾加 `--check`。例如 `node packx.mjs "D:\App\我的项目" --check`。已有签名时可直接在日志中核对证书指纹。
+
 ### uni-app x Vapor
 
 ```powershell
@@ -30,10 +32,10 @@ node packx.mjs "D:\App\demo" --sdk "D:\DCloud\Android-SDK" --online
 
 ## 包名和签名
 
-- **包名** Vapor 默认读取 `manifest.json` 中的 `app-android.distribute.packagename` 或 `packageName`。普通 uni-app 读取 `app-plus.distribute.android` 下的同名字段。没填时会尝试按 AppID 生成测试包名，也可以用 `--package com.example.demo` 指定。
+- **包名** 普通 uni-app 和 uni-app x 都按 AppID 生成测试包名。例如 `__UNI__DEMO` 对应 `dev.taopackx.app__uni__demo`。桌面版可以直接修改，命令行用 `--package com.example.demo` 指定。更新已发布的应用时，请填写原包名并核对签名。
 - **测试签名** 默认使用工作目录下的 `.local/android-user/debug.keystore`，默认生成 Release APK，调试基座需另加 `--debug-base`。
-- **自有签名** 在打包命令后加 `--sign`，并提前在当前终端设置 `TAO_PACKX_STORE`（签名文件路径）、`TAO_PACKX_ALIAS`（别名）、`TAO_PACKX_STORE_PASSWORD`（证书库密码）和 `TAO_PACKX_KEY_PASSWORD`（密钥密码）。不要把密码写进仓库。
-- **Tao Unix 示例** 如果 `tao-unix` 与本仓库同级，且依赖已缓存，Windows 上可以双击 [pack-tao-unix.cmd](../pack-tao-unix.cmd)。脚本使用包名 `dev.taopackx.taounix` 和项目里的 Tao 图标。
+- **自有签名** 桌面版选好签名文件、填写别名和证书库密码后，可展开「证书指纹」查看 SHA1、SHA256 和有效期。命令行在打包命令后加 `--sign`，并提前在当前终端设置 `TAO_PACKX_STORE`（签名文件路径）、`TAO_PACKX_ALIAS`（别名）、`TAO_PACKX_STORE_PASSWORD`（证书库密码）和 `TAO_PACKX_KEY_PASSWORD`（密钥密码）。不要把密码写进仓库。
+- **Tao Unix 示例** 如果 `tao-unix` 与本仓库同级，且依赖已缓存，Windows 上可以双击 [pack-tao-unix.cmd](../pack-tao-unix.cmd)。脚本按 AppID 生成测试包名，使用项目里的 Tao 图标。
 
 [图标、目录和文件名](desktop.md#图标目录和文件名)
 

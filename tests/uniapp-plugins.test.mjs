@@ -1,8 +1,9 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
+import { spawnSync } from 'node:child_process'
 import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
-import { join } from 'node:path'
+import { join, resolve } from 'node:path'
 import {
 	importUniAppPlugin,
 	inspectUniAppPlugins,
@@ -136,6 +137,37 @@ test('拒绝未知平台及 uni-app x 项目', (t) => {
 	assert.throws(() => inspectUniAppPlugins(project, { platform: 'harmony' }), /android 或 ios/)
 	writeFileSync(join(project, 'manifest.json'), '{"app-android":{}}')
 	assert.throws(() => inspectUniAppPlugins(project, { platform: 'android' }), /缺少 app-plus/)
+})
+
+test('命令行预检会报告不支持的官方模块，使用相对工作目录也不需要开发工具', (t) => {
+	const project = fixture(t)
+	writeFileSync(
+		join(project, 'manifest.json'),
+		'{"appid":"__UNI__CHECK","app-plus":{"modules":{"Push":{}}}}'
+	)
+	const result = spawnSync(process.execPath, [resolve('packx.mjs'), '.', '--check-plugins'], {
+		cwd: project,
+		env: { ...process.env, TAO_PACKX_HOME: '.', HBUILDER_PATH: 'missing' },
+		encoding: 'utf8'
+	})
+	assert.equal(result.status, 1)
+	assert.match(result.stderr, /模块兼容性.*Android.*Push/)
+	assert.match(result.stdout, /阻断 1 项/)
+})
+
+test('模块兼容性按平台预检，风险打包不能跳过未适配的官方模块', (t) => {
+	const project = fixture(t)
+	for (const platform of ['android', 'ios']) {
+		const source = { 'app-plus': { modules: { Push: {}, Camera: {} } } }
+		const report = previewUniAppPlugins(project, { platform, source })
+		assert.equal(report.blocked, 1)
+		assert.match(report.moduleIssues[0], /Push/)
+		const inspection = inspectUniAppPlugins(project, { platform, source })
+		assert.throws(() => pluginsForBuild(inspection, true), /Push/)
+	}
+	const source = { 'app-plus': { modules: { Contacts: {} } } }
+	assert.equal(previewUniAppPlugins(project, { platform: 'ios', source }).blocked, 0)
+	assert.equal(previewUniAppPlugins(project, { platform: 'android', source }).blocked, 1)
 })
 
 test('预检只读取当前平台的源码，加密 UTS 提醒不以旧资源为依据', (t) => {

@@ -33,7 +33,7 @@ npm run format:check
 npm test
 ```
 
-[CI](../.github/workflows/ci.yml) 在推送到 `master` 和向它提交或更新 PR 时，用 Windows 和 Node.js 24 运行这两项检查。Electron 测试需要图形桌面。涉及打包时，请另外验证对应平台的原生构建和真机启动、权限及第三方服务。
+[CI](../.github/workflows/ci.yml) 在推送到 `master` 和向它提交或更新 PR 时，在 Windows 和 macOS 上分别使用 Node.js 24 运行这两项检查。Electron 测试需要图形桌面。涉及打包时，请另外验证对应平台的原生构建和真机启动、权限及第三方服务。
 
 ## 构建桌面应用
 

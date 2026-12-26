@@ -4,9 +4,39 @@ import { createHash } from 'node:crypto'
 import { mkdtempSync, mkdirSync, writeFileSync, readFileSync, rmSync, utimesSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { signingInfo, mergePlist } from '../ios.mjs'
+import { signingInfo, profileBundle, mergePlist, checkXcode, resolveIosModules } from '../ios.mjs'
 import { writeProject } from '../ios/xcode.mjs'
 import { readExport, projectInfo } from '../project.mjs'
+
+test('Vapor iOS 预检也会拦截模块间接引入的定位和地图依赖', () => {
+	for (const name of ['uni-getLocation', 'uni-chooseLocation', 'uni-payment']) {
+		assert.throws(() => resolveIosModules({ [name]: {} }), /未适配/)
+	}
+})
+
+test(
+	'两种 iOS 项目要求 Xcode 26，普通项目还会报告 CocoaPods 的路径和错误',
+	{ skip: process.platform !== 'darwin' },
+	async (t) => {
+		const dir = mkdtempSync(join(tmpdir(), 'packx-xcode-'))
+		const path = process.env.PATH
+		t.after(() => {
+			process.env.PATH = path
+			rmSync(dir, { recursive: true, force: true })
+		})
+		process.env.PATH = dir
+		const tool = (name, cmd) =>
+			writeFileSync(join(dir, name), '#!/bin/sh\n' + cmd, { mode: 0o755 })
+		tool('xcodebuild', 'echo Xcode 16.4')
+		for (const classic of [false, true])
+			await assert.rejects(checkXcode(classic), /xcodebuild.*16\.4.*Xcode 26/)
+		tool('xcodebuild', 'echo Xcode 26.5')
+		tool('xcrun', 'exit 0')
+		tool('pod', 'echo GemError >&2\nexit 1')
+		assert.equal(await checkXcode(false), 'Xcode 26.5')
+		await assert.rejects(checkXcode(true), /\/pod --version.*Ruby.*\nGemError/)
+	}
+)
 
 test('iOS 签名匹配证书私钥、应用标识、有效期和四种分发渠道', () => {
 	const certificate = Buffer.from('test certificate')
@@ -23,7 +53,11 @@ test('iOS 签名匹配证书私钥、应用标识、有效期和四种分发渠�
 	}
 	const check = (p = profile, bundle = 'com.example.app', ids = identity) =>
 		signingInfo(p, bundle, ids, now)
+	const withApp = (app) => ({ ...profile, Entitlements: { 'application-identifier': app } })
+	assert.equal(profileBundle(profile), 'com.example.app')
+	assert.equal(signingInfo(profile, undefined, identity, now).bundle, 'com.example.app')
 	assert.deepEqual(check(), {
+		bundle: 'com.example.app',
 		uuid: profile.UUID,
 		team: 'ABCDEFGHIJ',
 		identity,
@@ -37,13 +71,14 @@ test('iOS 签名匹配证书私钥、应用标识、有效期和四种分发渠�
 			.method,
 		'debugging'
 	)
-	assert.equal(
-		check({
-			...profile,
-			Entitlements: { 'application-identifier': 'LEGACYPREF.com.example.*' }
-		}).identity,
-		identity
-	)
+	const wildcard = withApp('LEGACYPREF.com.example.*')
+	assert.equal(profileBundle(wildcard), 'com.example.*')
+	assert.equal(check(wildcard).identity, identity)
+	assert.equal(check(withApp('LEGACYPREF.*')).identity, identity)
+	assert.throws(() => check(wildcard, 'com.exampleevil.app'), /不匹配/)
+	assert.throws(() => signingInfo(wildcard, undefined, identity, now), /Bundle ID/)
+	for (const app of ['ABCDEFGHIJ.com.example.app', 'LEGACYPREF.com.*.app', 'LEGACYPREF.app'])
+		assert.throws(() => profileBundle(withApp(app)), /无效/)
 	assert.throws(() => check({ ...profile, ExpirationDate: new Date(now - 1) }), /过期/)
 	assert.throws(() => check(profile, 'com.other.app'), /不匹配/)
 	assert.throws(() => check(profile, 'com.exampleevil.app'), /不匹配/)
@@ -84,6 +119,8 @@ test('iOS 只读取本次资源，保留 Android 默认入口，生成可区分�
 	const root = join(dir, 'unpackage/resources/app-ios/__UNI__123')
 	mkdirSync(join(root, 'www/bytes'), { recursive: true })
 	writeFileSync(join(root, 'www/app-service.js'), '')
+	writeFileSync(join(root, 'www/app-config.js'), '')
+	writeFileSync(join(root, 'www/bytes/app.bytes'), '')
 	const file = join(root, 'www/manifest.json')
 	const manifest = { 'id': '__UNI__123', 'uni-app-x': { vapor: true, compilerVersion: '5.38' } }
 	writeFileSync(file, JSON.stringify(manifest))

@@ -116,7 +116,13 @@
 							</label>
 						</fieldset>
 						<fieldset id="androidPackage">
-							<label for="packageName">Android 包名</label>
+							<div class="sdk-label">
+								<label for="packageName">
+									Android 包名
+									<small id="packageSource"></small>
+								</label>
+								<button type="button" id="resetPackage" hidden>恢复默认包名</button>
+							</div>
 							<input
 								id="packageName"
 								placeholder="例如 com.example.demo"
@@ -126,13 +132,6 @@
 							/>
 						</fieldset>
 						<fieldset id="iosFields" hidden disabled>
-							<label for="bundle">Bundle ID</label>
-							<input
-								id="bundle"
-								placeholder="例如 com.example.demo，须与描述文件匹配"
-								required
-								pattern="[a-zA-Z0-9-]+(\.[a-zA-Z0-9-]+)+"
-							/>
 							<label for="profile">描述文件</label>
 							<div class="picker">
 								<input
@@ -141,6 +140,22 @@
 									required
 								/>
 							</div>
+							<div class="sdk-label">
+								<label for="bundle">
+									Bundle ID
+									<small id="bundleSource"></small>
+								</label>
+								<button type="button" id="resetBundle" hidden></button>
+							</div>
+							<input
+								id="bundle"
+								placeholder="选择描述文件后自动识别"
+								readonly
+								required
+								pattern="[a-zA-Z0-9\-]+(\.[a-zA-Z0-9\-]+)+"
+								aria-describedby="bundleHint"
+							/>
+							<p id="bundleHint" class="hint" role="status" hidden></p>
 							<p class="hint">
 								使用钥匙串中与描述文件匹配的苹果签名证书，需包含私钥。开发或 Ad Hoc
 								包只能安装到描述文件登记的设备；App Store 包需通过 App Store Connect
@@ -227,6 +242,11 @@
 									记住此签名的两个密码
 								</label>
 							</fieldset>
+							<p id="certificateHint" class="hint" role="status" hidden></p>
+							<details id="certificateDetails" hidden>
+								<summary id="certificateExpiry"></summary>
+								<div id="fingerprints"></div>
+							</details>
 							<label class="online">
 								<input id="online" type="checkbox" />
 								允许 Gradle 联网下载依赖
@@ -234,10 +254,12 @@
 						</fieldset>
 					</fieldset>
 					<div id="actions">
+						<button id="preflight" type="button" disabled>打包前检查</button>
 						<button id="start" class="primary" disabled>
 							<svg><use href="#play" /></svg>
 							<span>开始打包</span>
 						</button>
+						<button id="stop" type="button" hidden>取消打包</button>
 					</div>
 				</form>
 			</section>
@@ -260,6 +282,7 @@
 					</div>
 					<div id="status" role="status">
 						<span id="message">等待开始</span>
+						<button id="openBuild" hidden>构建目录</button>
 						<button id="reveal" hidden>
 							<svg><use href="#folder" /></svg>
 							<span id="revealLabel">查看 APK</span>
@@ -370,7 +393,10 @@
 				<label for="ide" id="ideLabel">HBuilder V / HBuilderX</label>
 				<div class="picker"><input id="ide" required /></div>
 				<p id="builderVersion"></p>
-				<label for="home">工作目录</label>
+				<div class="sdk-label">
+					<label for="home">工作目录</label>
+					<button type="button" id="cache">缓存管理</button>
+				</div>
 				<div class="picker"><input id="home" required /></div>
 				<p id="environmentHint">
 					工具链、缓存和测试密钥保存在工作目录的 .local 下，首次使用可保留默认目录。
@@ -381,6 +407,13 @@
 					<button class="primary">保存</button>
 				</div>
 			</form>
+		</dialog>
+		<dialog id="cacheDialog" aria-labelledby="cacheTitle">
+			<h2 id="cacheTitle">缓存管理</h2>
+			<p id="cacheHome"></p>
+			<div id="cacheList" aria-live="polite"></div>
+			<p>按包名清理构建记录和归档。保留测试签名、插件、工具链和 Gradle 依赖。</p>
+			<div class="buttons"><button id="closeCache" class="primary">完成</button></div>
 		</dialog>
 	</body>
 </html>

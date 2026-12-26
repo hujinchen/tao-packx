@@ -2,6 +2,7 @@ import { ensureVaporSdk } from './vapor-sdk.mjs'
 import { createHash } from 'node:crypto'
 import {
 	existsSync,
+	statSync,
 	mkdirSync,
 	readdirSync,
 	readFileSync,
@@ -15,36 +16,74 @@ import { homedir } from 'node:os'
 import { parse } from 'jsonc-parser'
 import plist from 'plist'
 import { run, exportApp } from './platform.mjs'
-import { debugBasePath, iosIconSlots } from './project.mjs'
+import { execFile } from 'node:child_process'
+import { promisify } from 'node:util'
+import { verifyVaporResources, iosIconSlots } from './project.mjs'
 import { writeProject } from './ios/xcode.mjs'
 
 const capture = { stdio: 'pipe' }
 
-export function checkXcode(classic = false) {
+const exec = promisify(execFile)
+
+export async function checkXcode(classic = false) {
 	if (process.platform !== 'darwin') throw new Error('iOS 本地打包需要 macOS 和 Xcode')
-	run('xcodebuild', ['-checkFirstLaunchStatus'], capture)
-	run('xcrun', ['--sdk', 'iphoneos', '--show-sdk-path'], capture)
-	if (classic) {
-		if (!(Number(run('xcodebuild', ['-version'], capture).match(/Xcode (\d+)/)?.[1]) >= 26))
-			throw new Error('普通 uni-app iOS 需要 Xcode 26 及以上版本')
-		run('pod', ['--version'], capture)
+	const locate = (name) =>
+		(process.env.PATH || '')
+			.split(':')
+			.map((dir) => join(dir, name))
+			.find(existsSync) || name
+	async function check(path, args, hint) {
+		const { stdout } = await exec(path, args).catch((error) => {
+			const lines = (error.stderr || error.stdout || error.message).trim().split('\n')
+			const reason = lines.find((line) => /Error|Could not find/i.test(line)) || lines[0]
+			throw new Error(`${path} ${args.join(' ')} 失败。${hint}\n${reason}`)
+		})
+		return stdout.trim()
 	}
+	const xcode = locate('xcodebuild')
+	const version = (await check(xcode, ['-version'], '请选择完整的 Xcode 安装目录。')).split(
+		'\n'
+	)[0]
+	if (!(Number(version.match(/Xcode (\d+)/)?.[1]) >= 26))
+		throw new Error(xcode + ' 当前为 ' + version + '，iOS 需要 Xcode 26 及以上版本')
+	await check(xcode, ['-checkFirstLaunchStatus'], '请打开 Xcode 完成首次配置。')
+	await check(
+		locate('xcrun'),
+		['--sdk', 'iphoneos', '--show-sdk-path'],
+		'请安装 Xcode 的 iOS 平台组件。'
+	)
+	if (!classic) return version
+	const pod = await check(locate('pod'), ['--version'], '请检查 CocoaPods 和 Ruby 运行环境。')
+	return version + ' · CocoaPods ' + pod
+}
+
+const bundleId = /^[a-zA-Z0-9-]+(?:\.[a-zA-Z0-9-]+)+$/
+
+export function profileBundle(profile) {
+	const app = profile?.Entitlements?.['application-identifier']
+	const prefixes = profile?.ApplicationIdentifierPrefix
+	const prefix = Array.isArray(prefixes) && prefixes[0]
+	if (
+		typeof prefix !== 'string' ||
+		!prefix ||
+		typeof app !== 'string' ||
+		!app.startsWith(prefix + '.')
+	)
+		throw new Error('无效的 iOS 描述文件或缺少应用标识权限')
+	const pattern = app.slice(prefix.length + 1)
+	if (!bundleId.test(pattern) && !/^(?:[a-zA-Z0-9-]+\.)*\*$/.test(pattern))
+		throw new Error('描述文件中的 Bundle ID 无效，请重新选择')
+	return pattern
 }
 
 export function signingInfo(profile, bundle, identities, now = Date.now(), debugBase = false) {
-	if (!/^[a-zA-Z0-9-]+(?:\.[a-zA-Z0-9-]+)+$/.test(bundle ?? ''))
+	const pattern = profileBundle(profile)
+	const wildcard = pattern.endsWith('*')
+	if (bundle === undefined && !wildcard) bundle = pattern
+	if (!bundleId.test(bundle ?? ''))
 		throw new Error('请填写合法的 Bundle ID，例如 com.example.demo')
-	if (!profile?.Entitlements || !Array.isArray(profile.ApplicationIdentifierPrefix))
-		throw new Error('无效的 iOS 描述文件或缺少应用标识权限')
-	const entitlements = profile.Entitlements
-	const app = entitlements?.['application-identifier']
-	const prefix = profile.ApplicationIdentifierPrefix?.[0]
-	const expected = prefix + '.' + bundle
-	if (
-		!app ||
-		!(app === expected || (app.endsWith('.*') && expected.startsWith(app.slice(0, -1))))
-	)
-		throw new Error('描述文件与 Bundle ID 不匹配')
+	if (wildcard ? !bundle.startsWith(pattern.slice(0, -1)) : bundle !== pattern)
+		throw new Error(`描述文件与 Bundle ID 不匹配，描述文件要求 ${pattern}，当前为 ${bundle}`)
 	if (!(new Date(profile.ExpirationDate).getTime() > now))
 		throw new Error('iOS 描述文件已过期，请重新下载')
 	if (
@@ -63,7 +102,7 @@ export function signingInfo(profile, bundle, identities, now = Date.now(), debug
 	const identity = certificates.find((sha) => available.includes(sha))
 	if (!identity)
 		throw new Error('钥匙串中没有与描述文件匹配的有效签名证书和私钥，请先在钥匙串访问中导入')
-	const method = entitlements['get-task-allow']
+	const method = profile.Entitlements['get-task-allow']
 		? 'debugging'
 		: profile.ProvisionsAllDevices
 			? 'enterprise'
@@ -72,7 +111,7 @@ export function signingInfo(profile, bundle, identities, now = Date.now(), debug
 				: 'app-store-connect'
 	if (debugBase && method === 'app-store-connect')
 		throw new Error('自定义调试基座无法使用 App Store 描述文件，请使用可在真机安装的描述文件')
-	return { uuid: profile.UUID, team: profile.TeamIdentifier[0], identity, method }
+	return { bundle, uuid: profile.UUID, team: profile.TeamIdentifier[0], identity, method }
 }
 
 function files(dir) {
@@ -127,6 +166,27 @@ const dependencies = {
 	'uni-install-wgt': ['uni-fileSystemManager', 'uni-zstd-decompress']
 }
 
+export function resolveIosModules(modules = {}) {
+	const selected = new Set(base)
+	for (const name of Object.keys(modules)) {
+		if (!builtIn.has(name)) selected.add(name)
+	}
+	for (const name of selected) {
+		if (
+			/^uni-(?:payment|oauth|share|push|ad(?:-|$)|verify|facial|map(?:-|$)|location(?:-|$)|getLocation$)/.test(
+				name
+			)
+		)
+			throw new Error('iOS 尚未适配需要账号或专用原生配置的模块 ' + name)
+		for (const dep of dependencies[name] ?? []) selected.add(dep)
+	}
+	selected.delete('uni-canvas')
+	selected.delete('uni-editor')
+	selected.delete('uni-cloud-client')
+	selected.delete('uni-install-wgt')
+	return selected
+}
+
 export function prepareIos(project, resources, manifest, sdk, dir, debugBase = false) {
 	mkdirSync(dir, { recursive: true })
 	const info = {
@@ -161,40 +221,7 @@ export function prepareIos(project, resources, manifest, sdk, dir, debugBase = f
 		if (existsSync(path)) mergePlist(target, plist.parse(readFileSync(path, 'utf8')))
 	}
 	const config = (path) => (existsSync(path) ? parse(readFileSync(path, 'utf8')) : {})
-	const modules = manifest['app-ios']?.distribute?.modules ?? {}
-	const selected = new Set(base)
-	for (const name of Object.keys(modules)) {
-		if (
-			[
-				'uni-ad',
-				'uni-push',
-				'uni-verify',
-				'uni-facialRecognitionVerify',
-				'uni-payment',
-				'uni-oauth',
-				'uni-share',
-				'uni-map',
-				'uni-location',
-				'uni-getLocation'
-			].includes(name)
-		) {
-			throw new Error('iOS 暂未适配需要账号或专用原生配置的模块 ' + name)
-		}
-		if (!builtIn.has(name)) selected.add(name)
-	}
-	for (const name of selected) {
-		if (
-			/^uni-(?:payment|oauth|share|push|ad(?:-|$)|verify|facial|map(?:-|$)|location(?:-|$))/.test(
-				name
-			)
-		)
-			throw new Error('iOS 尚未适配需要账号或专用原生配置的模块 ' + name)
-		for (const dep of dependencies[name] ?? []) selected.add(dep)
-	}
-	selected.delete('uni-canvas')
-	selected.delete('uni-editor')
-	selected.delete('uni-cloud-client')
-	selected.delete('uni-install-wgt')
+	const selected = resolveIosModules(manifest['app-ios']?.distribute?.modules)
 	const sourceDir = join(sdk, 'ExtApiSrc')
 	const allSources = files(sourceDir).filter((p) => p.endsWith('.swift'))
 	const sources = []
@@ -491,7 +518,29 @@ export function writeAppIcons(dir, { files, preview }) {
 	)
 }
 
+export async function readIosProfile(profile) {
+	if (!profile || !statSync(profile, { throwIfNoEntry: false })?.isFile())
+		throw new Error('请选择有效的 .mobileprovision 描述文件')
+	try {
+		const { stdout } = await exec('security', ['cms', '-D', '-i', resolve(profile)])
+		return plist.parse(stdout)
+	} catch {
+		throw new Error('无法读取 iOS 描述文件，请重新选择 .mobileprovision 文件')
+	}
+}
+
+export async function checkIosSigning({ profile, bundle, debugBase }) {
+	return signingInfo(
+		await readIosProfile(profile),
+		bundle,
+		run('security', ['find-identity', '-v', '-p', 'codesigning'], capture),
+		Date.now(),
+		debugBase
+	)
+}
+
 export async function buildIos({
+	sign,
 	project,
 	bundle,
 	profile,
@@ -500,23 +549,12 @@ export async function buildIos({
 	tool,
 	debugBase = false
 }) {
-	const begin = Date.now()
-	checkXcode()
-	if (!profile || !existsSync(resolve(profile)))
-		throw new Error('请选择有效的 .mobileprovision 描述文件')
-	const mobile = plist.parse(run('security', ['cms', '-D', '-i', resolve(profile)], capture))
-	const sign = signingInfo(
-		mobile,
-		bundle,
-		run('security', ['find-identity', '-v', '-p', 'codesigning'], capture),
-		Date.now(),
-		debugBase
-	)
 	const sdk = await ensureVaporSdk(join(workspace, '.local'), 'ios', tool.version)
 	const { resources, manifest } = await exportApp(project, 'ios', undefined, tool)
 	if (!/^\d+$/.test(String(manifest.version.code))) throw new Error('iOS versionCode 必须是整数')
 	const dir = join(workspace, '.local/build', debugBase ? 'ios-base' : 'ios', bundle)
 	const plan = prepareIos(project, resources, manifest, sdk, dir, debugBase)
+	process.send?.({ buildDir: dir })
 	const app = plan.targets.at(-1)
 	Object.assign(app.settings, {
 		PRODUCT_BUNDLE_IDENTIFIER: bundle,
@@ -532,12 +570,6 @@ export async function buildIos({
 		app.settings.ASSETCATALOG_COMPILER_APPICON_NAME = 'AppIcon'
 	}
 	const xcode = writeProject(dir, plan.targets, plan.deploymentTarget)
-	const installed = join(homedir(), 'Library/MobileDevice/Provisioning Profiles')
-	mkdirSync(installed, { recursive: true })
-	copyFileSync(resolve(profile), join(installed, sign.uuid + '.mobileprovision'))
-	const archivePath = join(dir, 'PackX.xcarchive')
-	const exportPath = join(dir, 'export')
-	for (const path of [archivePath, exportPath]) rmSync(path, { recursive: true, force: true })
 	process.send?.({ step: 2 })
 	console.log(
 		'[2/3] Xcode 本地构建',
@@ -547,15 +579,40 @@ export async function buildIos({
 		'插件',
 		plan.plugins.join(', ') || '无'
 	)
+	const { ipa, binary } = archiveIos({ dir, profile, bundle, sign, xcode })
+	const info = JSON.parse(
+		run('plutil', ['-convert', 'json', '-o', '-', join(binary, 'Info.plist')], capture)
+	)
+	if (
+		info.CFBundleIdentifier !== bundle ||
+		String(info.CFBundleVersion) !== String(manifest.version.code) ||
+		info.CFBundleShortVersionString !== manifest.version.name ||
+		info['uniapp-x']?.appid !== manifest.id ||
+		info['uniapp-x'].ipatype !== (debugBase ? 1 : 2) ||
+		(debugBase && !info.UIFileSharingEnabled)
+	)
+		throw new Error('IPA 的标识、版本或打包类型校验失败')
+	verifyVaporResources(join(binary, 'uni-app-x/apps', manifest.id, 'www'))
+	return { ipa, code: manifest.version.code }
+}
+
+export function archiveIos({ dir, profile, bundle, sign, xcode, hello }) {
+	const installed = join(homedir(), 'Library/MobileDevice/Provisioning Profiles')
+	mkdirSync(installed, { recursive: true })
+	copyFileSync(resolve(profile), join(installed, sign.uuid + '.mobileprovision'))
+	const archivePath = join(dir, hello ? 'HBuilder-Hello.xcarchive' : 'PackX.xcarchive')
+	const exportPath = join(dir, 'export')
+	for (const path of [archivePath, exportPath]) rmSync(path, { recursive: true, force: true })
 	const env = { ...process.env }
 	delete env.ELECTRON_RUN_AS_NODE
+	delete env.TAO_PACKX_APPKEY
+	if (hello) run('pod', ['install', '--no-repo-update'], { cwd: hello, env })
 	run(
 		'xcodebuild',
 		[
-			'-project',
-			xcode,
-			'-scheme',
-			'PackX-Archive',
+			...(hello
+				? ['-workspace', join(hello, 'HBuilder-Hello.xcworkspace'), '-scheme', 'HBuilder']
+				: ['-project', xcode, '-scheme', 'PackX-Archive']),
 			'-sdk',
 			'iphoneos',
 			'-configuration',
@@ -606,29 +663,5 @@ export async function buildIos({
 	if (apps.length !== 1) throw new Error('IPA 主应用结构不正确')
 	const binary = join(unpacked, 'Payload', apps[0])
 	run('codesign', ['--verify', '--deep', '--strict', '--verbose=2', binary])
-	const info = JSON.parse(
-		run('plutil', ['-convert', 'json', '-o', '-', join(binary, 'Info.plist')], capture)
-	)
-	const www = join(binary, 'uni-app-x/apps', manifest.id, 'www')
-	if (
-		info.CFBundleIdentifier !== bundle ||
-		String(info.CFBundleVersion) !== String(manifest.version.code) ||
-		info['uniapp-x']?.appid !== manifest.id ||
-		info['uniapp-x'].ipatype !== (debugBase ? 1 : 2) ||
-		(debugBase && !info.UIFileSharingEnabled) ||
-		['manifest.json', 'app-service.js', 'app-config.js', 'bytes'].some(
-			(p) => !existsSync(join(www, p))
-		)
-	)
-		throw new Error('IPA 的标识、版本或发行资源校验失败')
-	const file = debugBase
-		? debugBasePath(project, 'ios')
-		: join(
-				process.env.TAO_PACKX_OUTPUT || join(workspace, 'output'),
-				[bundle, manifest.version.code, sign.method].join('-') + '.ipa'
-			)
-	mkdirSync(dirname(file), { recursive: true })
-	copyFileSync(ipa[0], file)
-	process.send?.({ file })
-	console.log('打包完成，用时 ' + ((Date.now() - begin) / 1000).toFixed(1) + ' 秒', file)
+	return { ipa: ipa[0], binary }
 }

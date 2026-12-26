@@ -1,10 +1,12 @@
 import { app, BrowserWindow, dialog, ipcMain, shell, Menu, safeStorage } from 'electron'
-import { createHash, randomUUID } from 'node:crypto'
+import { createHash } from 'node:crypto'
 import { spawn, execFile } from 'node:child_process'
 import { promisify } from 'node:util'
-import { existsSync, mkdirSync, readFileSync, writeFileSync, rmSync } from 'node:fs'
+import { setTimeout as wait } from 'node:timers/promises'
+import { existsSync, readFileSync, writeFileSync, rmSync } from 'node:fs'
 import { join, resolve, isAbsolute } from 'node:path'
 import { pathToFileURL } from 'node:url'
+import { cacheItems, cacheUsage } from './cache.mjs'
 
 const engine = app.isPackaged ? join(process.resourcesPath, 'engine') : app.getAppPath()
 const platform = import(pathToFileURL(join(engine, 'platform.mjs')))
@@ -15,7 +17,9 @@ const plugins = import(pathToFileURL(join(engine, 'uniapp-plugins.mjs')))
 const mac = process.platform === 'darwin'
 let win
 let busy = false
+let cancelTask
 let resultFile
+let buildDir
 
 if (!app.requestSingleInstanceLock()) {
 	app.quit()
@@ -49,7 +53,9 @@ if (!app.requestSingleInstanceLock()) {
 		win.on('close', (e) => {
 			if (busy) {
 				e.preventDefault()
-				dialog.showMessageBox(win, { message: '请等待当前任务完成后再退出。' })
+				dialog.showMessageBox(win, {
+					message: '请先取消当前任务，或等待任务完成后再退出。'
+				})
 			}
 		})
 		app.on('window-all-closed', () => app.quit())
@@ -64,9 +70,10 @@ ipcMain.handle('defaults', async () => {
 		mac,
 		ide: builderPath(),
 		hx: builderPath('uni-app'),
-		home:
+		home: resolve(
 			process.env.TAO_PACKX_HOME ||
-			(app.isPackaged ? join(app.getPath('userData'), 'workspace') : engine),
+				(app.isPackaged ? join(app.getPath('userData'), 'workspace') : engine)
+		),
 		output: app.isPackaged
 			? join(app.getPath('downloads'), 'Tao PackX')
 			: join(engine, 'output')
@@ -91,9 +98,11 @@ ipcMain.handle('pick', async (_, kind, current) => {
 		store: ['keystore', 'jks', 'p12', 'pfx'],
 		profile: ['mobileprovision']
 	}[kind]
-	const pickerName = { icon: '应用图标', profile: 'iOS 描述文件', store: 'Android 签名文件' }[
-		kind
-	]
+	const pickerName = {
+		icon: '应用图标',
+		profile: 'iOS 描述文件',
+		store: 'Android 签名文件'
+	}[kind]
 	const file = extensions || (kind === 'ide' && mac)
 	const { filePaths } = await dialog.showOpenDialog(win, {
 		defaultPath: current && existsSync(current) ? current : undefined,
@@ -126,10 +135,11 @@ ipcMain.handle(
 			}
 			if (target === 'ios') {
 				const { checkXcode } = await ios
-				checkXcode(projectType === 'uni-app')
+				state.iosTools = await checkXcode(projectType === 'uni-app')
 			}
 		} catch (error) {
 			state.error = error.message
+			state.sdkHint = error.sdkHint
 		}
 		return state
 	}
@@ -140,6 +150,16 @@ ipcMain.handle('project', async (_, dir) => {
 	const { projectInfo, projectManifest } = await project
 	const source = projectManifest(dir)
 	return { ...projectInfo(dir, source), appid: source.appid }
+})
+
+ipcMain.handle('profile-bundle', async (_, path) => {
+	const { readIosProfile, profileBundle } = await ios
+	return profileBundle(await readIosProfile(path))
+})
+
+ipcMain.handle('android-certificate', async (_, home, signing) => {
+	if (!isAbsolute(home)) throw new Error('请选择工作目录')
+	return (await platform).androidCertificate(join(home, '.local'), signing)
 })
 
 ipcMain.handle('icon-url', (_, dir, icon) => pathToFileURL(resolve(dir, icon)).href)
@@ -206,11 +226,67 @@ ipcMain.handle('open-hx', async (_, { ide, project: dir }) => {
 	await exec(program, ['project', 'open', '--path', dir], { windowsHide: true, env })
 })
 
+ipcMain.handle('cache', async (_, home, id) => {
+	if (!isAbsolute(home)) throw new Error('请选择工作目录')
+	if (!id) return cacheUsage(home)
+	if (busy) throw new Error('请等待当前任务结束')
+	const item = cacheItems(home).find((entry) => entry.id === id)
+	if (!item) throw new Error('缓存已变更，请重新查看')
+	const { response } = await dialog.showMessageBox(win, {
+		type: 'warning',
+		message: '将「' + item.label + '」移到回收站？',
+		detail:
+			id === 'downloads'
+				? '下次安装或检查工具链时可能需要重新下载。已安装的工具和 SDK 会保留。'
+				: '以下目录中的构建记录、归档和其他文件都将移走。请确认已保留所需的成品。\n' +
+					item.paths.join('\n'),
+		buttons: ['取消', '移到回收站'],
+		defaultId: 0,
+		cancelId: 0
+	})
+	if (response !== 1) return
+	if (busy) throw new Error('请等待当前任务结束')
+	busy = true
+	try {
+		for (const path of item.paths) await shell.trashItem(path)
+		if (item.paths.includes(buildDir)) buildDir = null
+		return { buildDir }
+	} finally {
+		busy = false
+	}
+})
+
 ipcMain.handle('reveal', () => {
 	if (resultFile) shell.showItemInFolder(resultFile)
 })
+ipcMain.handle('open-build', () => {
+	if (buildDir) return shell.openPath(buildDir)
+})
+
+// 只停止本次打包进程和它启动的命令，不按进程名结束其他项目。
+async function stopTask(child) {
+	if (!mac) {
+		await promisify(execFile)('taskkill', ['/pid', String(child.pid), '/T', '/F'], {
+			windowsHide: true
+		})
+		return
+	}
+	const group = -child.pid
+	try {
+		process.kill(group, 'SIGTERM')
+		for (let i = 0; i < 20; i++) {
+			await wait(100)
+			process.kill(group, 0)
+		}
+		process.kill(group, 'SIGKILL')
+	} catch (error) {
+		if (error.code !== 'ESRCH') throw error
+	}
+}
+ipcMain.handle('cancel-task', () => cancelTask?.())
 
 ipcMain.handle('run', async (_, action, config) => {
+	const { probeDirectory } = await platform
 	if (busy) throw new Error('已有任务正在运行')
 	const {
 		home,
@@ -235,6 +311,8 @@ ipcMain.handle('run', async (_, action, config) => {
 	}
 	const args = []
 	const setup = action === 'setup'
+	const checking = action === 'check'
+	if (checking) args.push('--check')
 	const target = config.platform || 'android'
 	if (!['android', 'ios'].includes(target)) throw new Error('不支持的打包平台')
 	if (target === 'ios' && !mac) throw new Error('iOS 本地打包需要 macOS 和 Xcode')
@@ -254,9 +332,10 @@ ipcMain.handle('run', async (_, action, config) => {
 			args.push('--allow-missing-plugins')
 		if (icon) args.push('--icon', resolve(project, icon))
 		if (target === 'ios') {
-			args.push('--bundle', config.bundle, '--profile', config.profile)
+			if (config.bundle) args.push('--bundle', config.bundle)
+			args.push('--profile', config.profile)
 		} else {
-			args.push('--package', packageName)
+			if (packageName) args.push('--package', packageName)
 			if (online) args.push('--online')
 			if (sign) {
 				args.push('--sign')
@@ -268,12 +347,10 @@ ipcMain.handle('run', async (_, action, config) => {
 		}
 	}
 	resultFile = null
+	buildDir = null
 	const dir = join(home, '.local', setup && target === 'android' ? 'downloads' : '')
 	try {
-		mkdirSync(dir, { recursive: true })
-		const probe = join(dir, '.write-test-' + randomUUID())
-		writeFileSync(probe, '', { flag: 'wx' })
-		rmSync(probe)
+		probeDirectory(dir)
 	} catch (error) {
 		if (!['EPERM', 'EACCES', 'EROFS'].includes(error.code)) throw error
 		return { ok: false, workspaceError: `${dir}（${error.code}）` }
@@ -286,6 +363,7 @@ ipcMain.handle('run', async (_, action, config) => {
 			{
 				env,
 				cwd: engine,
+				detached: mac,
 				windowsHide: true,
 				stdio: ['ignore', 'pipe', 'pipe', 'ipc']
 			}
@@ -295,7 +373,23 @@ ipcMain.handle('run', async (_, action, config) => {
 			stream.on('data', (text) => win.webContents.send('progress', { text }))
 		}
 		let canceled = false
-		let risk = config.allowMissingPlugins
+		let stopping
+		cancelTask = async () => {
+			if (resultFile || stopping || child.exitCode !== null || child.signalCode) return
+			stopping = stopTask(child)
+				.then(() => {
+					canceled = true
+				})
+				.catch((error) => {
+					stopping = null
+					win.webContents.send('progress', {
+						text: '无法停止任务：' + error.message + '\n'
+					})
+				})
+			await stopping
+			return canceled
+		}
+		let skipped = []
 		child.on('message', async (data) => {
 			if (data.confirmRisk) {
 				const { response } = await dialog.showMessageBox(win, {
@@ -308,19 +402,31 @@ ipcMain.handle('run', async (_, action, config) => {
 					defaultId: 0,
 					cancelId: 0
 				})
-				risk = response === 1
-				canceled = !risk
-				child.send({ allowMissingPlugins: risk })
+				canceled = response !== 1
+				if (child.connected) child.send({ allowMissingPlugins: !canceled })
 			}
 			if (data.step) win.webContents.send('progress', { step: data.step })
-			if (data.file) resultFile = data.file
+			if ('certificate' in data) win.webContents.send('progress', data)
+			if (data.buildDir) buildDir = data.buildDir
+			if (data.file) {
+				resultFile = data.file
+				skipped = data.skipped
+			}
 		})
 		const code = await new Promise((resolve, reject) => {
 			child.once('error', reject)
 			child.once('close', resolve)
 		})
-		return { ok: code === 0 && (setup || !!resultFile), file: resultFile, risk, canceled }
+		await stopping
+		return {
+			ok: code === 0 && (setup || checking || !!resultFile),
+			file: resultFile,
+			buildDir,
+			skipped,
+			canceled
+		}
 	} finally {
+		cancelTask = null
 		busy = false
 	}
 })

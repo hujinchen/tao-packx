@@ -1,6 +1,16 @@
-import { existsSync, readFileSync } from 'node:fs'
+import { randomUUID, X509Certificate } from 'node:crypto'
+import {
+	cpSync,
+	existsSync,
+	mkdirSync,
+	readFileSync,
+	renameSync,
+	rmSync,
+	writeFileSync
+} from 'node:fs'
 import { join, delimiter } from 'node:path'
-import { spawnSync } from 'node:child_process'
+import { execFile, spawnSync } from 'node:child_process'
+import { promisify } from 'node:util'
 import { setTimeout as wait } from 'node:timers/promises'
 import { readExport, readUniAppExport, projectInfo, projectManifest } from './project.mjs'
 
@@ -19,6 +29,50 @@ export function run(program, args, options = {}) {
 		throw new Error(program + ' 执行失败，退出码 ' + result.status)
 	}
 	return result.stdout
+}
+
+export function probeDirectory(dir) {
+	mkdirSync(dir, { recursive: true })
+	const file = join(dir, '.write-test-' + randomUUID())
+	writeFileSync(file, '', { flag: 'wx' })
+	rmSync(file)
+}
+
+const exec = promisify(execFile)
+
+export async function androidCertificate(local, signing) {
+	const { store, alias, storePassword } = signing || {
+		store: join(local, 'android-user/debug.keystore'),
+		alias: 'androiddebugkey',
+		storePassword: 'android'
+	}
+	if (!existsSync(store)) {
+		if (!signing) return null
+		throw new Error('签名文件不存在，请重新选择。')
+	}
+	const { keytool } = toolchain(local)
+	if (!existsSync(keytool)) throw new Error('请先在环境设置中安装 Android 工具链。')
+	const { stdout } = await exec(
+		keytool,
+		[
+			'-exportcert',
+			'-keystore',
+			store,
+			'-alias',
+			alias,
+			'-storepass:env',
+			'TAO_PACKX_STORE_PASSWORD'
+		],
+		{
+			windowsHide: true,
+			encoding: 'buffer',
+			env: { ...process.env, TAO_PACKX_STORE_PASSWORD: storePassword }
+		}
+	).catch(() => {
+		throw new Error('无法读取 Android 签名证书，请核对签名文件、别名和证书库密码。')
+	})
+	const cert = new X509Certificate(stdout)
+	return { sha1: cert.fingerprint, sha256: cert.fingerprint256, validTo: cert.validTo }
 }
 
 export function builderPath(projectType) {
@@ -146,17 +200,32 @@ function checkedBuilder(tool) {
 	return tool
 }
 
+export function extractArchive(zip, dir, strip, ...entries) {
+	// 取消时 tar 可能留下不完整的库和临时文件。重试只清理专用的解压目录。
+	const temp = dir + '.packx-installing'
+	rmSync(temp, { recursive: true, force: true })
+	mkdirSync(temp, { recursive: true })
+	run('tar', ['-xf', zip, '-C', temp, '--strip-components', String(strip), ...entries])
+	if (!existsSync(dir)) return renameSync(temp, dir)
+	// 修复旧安装时保留用户添加的文件。
+	cpSync(temp, dir, { recursive: true, verbatimSymlinks: true })
+	rmSync(temp, { recursive: true })
+}
+
 export function toolchain(local, { mac, exe, jdk } = host(), projectType = 'uni-app-x') {
 	const classic = projectType === 'uni-app'
 	const gradleVersion = classic ? '8.14.3' : '9.2.1'
 	const javaHome = join(local, jdk)
-	const gradle = join(local, 'gradle-' + gradleVersion + '/lib')
+	const gradleRoot = join(local, 'gradle-' + gradleVersion)
+	const gradle = join(gradleRoot, 'lib')
 	const tools = join(local, 'android-sdk/build-tools/36.0.0')
 	const java = join(javaHome, 'bin/java' + exe)
 	const aapt = join(tools, 'aapt' + exe)
 	const aapt2 = join(tools, 'aapt2' + exe)
 	const zipalign = join(tools, 'zipalign' + exe)
+	const keytool = join(javaHome, 'bin/keytool' + exe)
 	const jdkFiles = [
+		keytool,
 		java,
 		join(javaHome, 'bin/javac' + exe),
 		join(javaHome, 'lib/jvm.cfg'),
@@ -168,18 +237,22 @@ export function toolchain(local, { mac, exe, jdk } = host(), projectType = 'uni-
 		join(gradle, 'gradle-gradle-cli-' + gradleVersion + '.jar'),
 		join(gradle, 'agents/gradle-instrumentation-agent-' + gradleVersion + '.jar')
 	]
-	const required = [
-		...jdkFiles,
-		...gradleFiles,
-		aapt,
-		aapt2,
-		zipalign,
-		join(tools, 'lib/apksigner.jar'),
-		join(local, 'android-sdk/platforms/android-36/android.jar'),
-		join(local, 'android-sdk/platform-tools/adb' + exe)
-	]
+	const platform = join(local, 'android-sdk/platforms/android-36')
+	const adb = join(local, 'android-sdk/platform-tools')
+	const component = (dir, files) => ({
+		dir,
+		ready: !existsSync(dir + '.packx-installing') && files.every(existsSync)
+	})
+	const packages = {
+		jdk: component(join(local, jdk.split('/')[0]), jdkFiles),
+		gradle: component(gradleRoot, gradleFiles),
+		platform: component(platform, [join(platform, 'android.jar')]),
+		buildTools: component(tools, [aapt, aapt2, zipalign, join(tools, 'lib/apksigner.jar')]),
+		platformTools: component(adb, [join(adb, 'adb' + exe)])
+	}
 	return {
 		gradleVersion,
+		keytool,
 		jdkFiles,
 		gradleFiles,
 		javaHome,
@@ -189,6 +262,7 @@ export function toolchain(local, { mac, exe, jdk } = host(), projectType = 'uni-
 		aapt,
 		aapt2,
 		zipalign,
-		ready: required.every(existsSync)
+		packages,
+		ready: Object.values(packages).every(({ ready }) => ready)
 	}
 }
