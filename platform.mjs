@@ -3,11 +3,13 @@ import {
 	cpSync,
 	existsSync,
 	mkdirSync,
+	mkdtempSync,
 	readFileSync,
 	renameSync,
 	rmSync,
 	writeFileSync
 } from 'node:fs'
+import { tmpdir } from 'node:os'
 import { join, delimiter } from 'node:path'
 import { execFile, spawnSync } from 'node:child_process'
 import { promisify } from 'node:util'
@@ -40,6 +42,43 @@ export function probeDirectory(dir) {
 
 const exec = promisify(execFile)
 
+export async function createAndroidStore(keytool, { store, alias, storePassword }, debug = false) {
+	if (existsSync(store)) throw new Error('签名文件已存在，请换一个文件名，原文件会保留。')
+	// keytool 会向现有库追加密钥。先生成独立的库，再独占写入新文件。
+	const dir = mkdtempSync(join(tmpdir(), 'packx-key-'))
+	const temp = join(dir, 'key.p12')
+	try {
+		await exec(
+			keytool,
+			[
+				'-genkeypair',
+				'-storetype',
+				'PKCS12',
+				'-keystore',
+				temp,
+				'-alias',
+				alias,
+				'-storepass:env',
+				'TAO_PACKX_STORE_PASSWORD',
+				'-keypass:env',
+				'TAO_PACKX_STORE_PASSWORD',
+				'-keyalg',
+				'RSA',
+				'-keysize',
+				'2048',
+				'-validity',
+				'10950',
+				'-dname',
+				debug ? 'CN=Android Debug,O=Android,C=US' : 'CN=' + alias
+			],
+			{ windowsHide: true, env: { ...process.env, TAO_PACKX_STORE_PASSWORD: storePassword } }
+		)
+		writeFileSync(store, readFileSync(temp), { flag: 'wx', mode: 0o600 })
+	} finally {
+		rmSync(dir, { recursive: true, force: true })
+	}
+}
+
 export async function androidCertificate(local, signing, create = false) {
 	const { store, alias, storePassword } = signing || {
 		store: join(local, 'android-user/debug.keystore'),
@@ -53,29 +92,7 @@ export async function androidCertificate(local, signing, create = false) {
 	if (!existsSync(keytool)) throw new Error('请先在环境设置中安装 Android 工具链。')
 	if (missing) {
 		mkdirSync(join(local, 'android-user'), { recursive: true })
-		await exec(
-			keytool,
-			[
-				'-genkeypair',
-				'-keystore',
-				store,
-				'-alias',
-				alias,
-				'-storepass',
-				storePassword,
-				'-keypass',
-				storePassword,
-				'-keyalg',
-				'RSA',
-				'-keysize',
-				'2048',
-				'-validity',
-				'10950',
-				'-dname',
-				'CN=Android Debug,O=Android,C=US'
-			],
-			{ windowsHide: true }
-		)
+		await createAndroidStore(keytool, { store, alias, storePassword }, true)
 	}
 	const { stdout } = await exec(
 		keytool,
@@ -263,7 +280,8 @@ export function toolchain(local, { mac, exe, jdk } = host(), projectType = 'uni-
 		join(gradle, 'agents/gradle-instrumentation-agent-' + gradleVersion + '.jar')
 	]
 	const platform = join(local, 'android-sdk/platforms/android-36')
-	const adb = join(local, 'android-sdk/platform-tools')
+	const platformTools = join(local, 'android-sdk/platform-tools')
+	const adb = join(platformTools, 'adb' + exe)
 	const component = (dir, files) => ({
 		dir,
 		ready: !existsSync(dir + '.packx-installing') && files.every(existsSync)
@@ -273,10 +291,11 @@ export function toolchain(local, { mac, exe, jdk } = host(), projectType = 'uni-
 		gradle: component(gradleRoot, gradleFiles),
 		platform: component(platform, [join(platform, 'android.jar')]),
 		buildTools: component(tools, [aapt, aapt2, zipalign, join(tools, 'lib/apksigner.jar')]),
-		platformTools: component(adb, [join(adb, 'adb' + exe)])
+		platformTools: component(platformTools, [adb])
 	}
 	return {
 		gradleVersion,
+		adb,
 		keytool,
 		jdkFiles,
 		gradleFiles,

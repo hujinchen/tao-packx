@@ -1,5 +1,11 @@
 # 更新日志
 
+## 未发布
+
+- 桌面版可生成 Android 自有签名，自动填入签名配置并展示证书指纹。
+- 打包成功后展示 APK 和 IPA 详情。Android 支持将本次 APK 安装到连接的设备，多台可用时可选择目标。
+- 检查和构建失败时，在进度下方显示常见依赖、清单、签名及描述文件错误的处理建议。
+
 ## [1.3.1](https://github.com/hujinchen/tao-packx/compare/v1.3.0...master)
 
 - Android 支持在首次打包前生成测试签名。安装工具链后，可在桌面版点击「生成测试签名」并复制 SHA1，用于申请 DCloud AppKey。命令行可用 `--test-certificate`，已有测试签名会直接复用。

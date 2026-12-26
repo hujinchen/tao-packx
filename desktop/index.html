@@ -231,13 +231,20 @@
 							<fieldset id="keys" hidden disabled>
 								<div class="pair">
 									<div>
-										<label for="store">签名文件</label>
+										<div class="sdk-label">
+											<label for="store">签名文件</label>
+											<button type="button" id="generateStore" disabled>
+												生成自有签名
+											</button>
+										</div>
 										<div class="picker">
 											<input id="store" placeholder="选择签名文件" required />
 										</div>
 									</div>
 									<div>
-										<label for="alias">密钥别名</label>
+										<div class="sdk-label">
+											<label for="alias">密钥别名</label>
+										</div>
 										<input id="alias" required />
 									</div>
 									<div>
@@ -269,7 +276,6 @@
 							<details id="certificateDetails" hidden>
 								<summary id="certificateExpiry"></summary>
 								<div id="fingerprints"></div>
-								<button type="button" id="copySha1">复制 SHA1</button>
 							</details>
 							<label class="online">
 								<input id="online" type="checkbox" />
@@ -341,12 +347,23 @@
 							aria-labelledby="downloadName downloadSize"
 						></progress>
 					</div>
+					<div id="artifact" hidden>
+						<strong id="artifactName"></strong>
+						<span id="artifactSize"></span>
+						<span id="artifactId"></span>
+						<span id="artifactMeta"></span>
+						<span id="artifactAbis" hidden></span>
+						<span id="artifactPath"></span>
+						<span id="artifactRisk" hidden></span>
+					</div>
+					<p id="diagnosis" role="status" hidden></p>
 					<div class="results">
 						<button id="openBuild" hidden>构建目录</button>
 						<button id="reveal" hidden>
 							<svg aria-hidden="true"><use href="#folder" /></svg>
 							<span id="revealLabel">查看 APK</span>
 						</button>
+						<button id="installApk" class="primary" hidden>安装到真机</button>
 					</div>
 				</section>
 				<section class="console">
@@ -365,6 +382,42 @@
 				</section>
 			</div>
 		</main>
+		<dialog id="storeDialog" aria-labelledby="storeTitle">
+			<h2 id="storeTitle">生成 Android 自有签名</h2>
+			<p>
+				更新已发布的应用请沿用原签名。新签名有效期约 30
+				年，证书名称使用密钥别名。请单独备份文件、别名和密码。
+			</p>
+			<form id="storeForm">
+				<fieldset id="storeFields">
+					<label for="newAlias">密钥别名</label>
+					<input id="newAlias" value="release" required autocomplete="off" />
+					<label for="newPassword">签名密码</label>
+					<input
+						id="newPassword"
+						type="password"
+						required
+						autocomplete="new-password"
+						aria-describedby="passwordHint"
+					/>
+					<p id="passwordHint">
+						至少 8 位，可用英文字母、数字和英文符号。证书库和密钥共用此密码。
+					</p>
+					<label for="repeatPassword">确认密码</label>
+					<input
+						id="repeatPassword"
+						type="password"
+						required
+						autocomplete="new-password"
+					/>
+					<p id="storeError" role="alert"></p>
+					<div class="buttons">
+						<button type="button" id="cancelStore">取消</button>
+						<button class="primary" id="saveStore">生成并保存</button>
+					</div>
+				</fieldset>
+			</form>
+		</dialog>
 		<dialog id="pluginDialog" aria-labelledby="pluginTitle">
 			<div class="plugin-heading">
 				<h2 id="pluginTitle">

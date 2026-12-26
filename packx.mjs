@@ -200,7 +200,8 @@ async function main() {
 		console.log('本地配置检查通过，实际资源和依赖将在构建时验证。')
 		return true
 	}
-	function deliver(artifact, name, skipped = []) {
+	function deliver(artifact, identifier, version, signing, skipped = [], abis) {
+		const name = [identifier, version.code, signing].join('-')
 		const file =
 			baseFile ||
 			join(
@@ -223,7 +224,20 @@ async function main() {
 					skipped.join('\n') +
 					'\n相关功能可能不可用或导致运行时错误'
 			)
-		process.send?.({ file, skipped })
+		process.send?.({
+			file,
+			skipped,
+			details: {
+				identifier,
+				version: version.name,
+				code: version.code,
+				signing,
+				debugBase,
+				appid: source.appid,
+				name: info.name,
+				abis
+			}
+		})
 		console.log('打包完成，用时 ' + ((Date.now() - begin) / 1000).toFixed(1) + ' 秒', file)
 	}
 	let allowMissingPlugins = values['allow-missing-plugins']
@@ -288,7 +302,7 @@ async function main() {
 				allowMissingPlugins
 			})
 		} else result = await buildIos({ ...config, tool, sign })
-		deliver(result.ipa, [bundle, result.code, sign.method].join('-'), result.skipped)
+		deliver(result.ipa, bundle, result.version, sign.method, result.skipped)
 		return
 	}
 	if (values.bundle || values.profile)
@@ -486,7 +500,7 @@ async function main() {
 			packageName,
 			native
 		)
-	deliver(apk, [packageName, manifest.version.code, signing].join('-'), native.skippedPlugins)
+	deliver(apk, packageName, manifest.version, signing, native.skippedPlugins, native.abis)
 }
 
 try {

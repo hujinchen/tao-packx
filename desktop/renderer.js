@@ -1,3 +1,5 @@
+import { diagnose, installHint } from './diagnosis.mjs'
+
 const api = window.taoPackX
 const $ = (id) => document.getElementById(id)
 const defaults = await api.defaults()
@@ -44,7 +46,7 @@ function updatePackageMode() {
 		'仅供 HBuilderX 真机调试。将覆盖项目 unpackage/debug 下的同名基座。' +
 		(ios ? '请使用可在真机安装的描述文件，Safari 调试需开发证书。' : '')
 	steps[1].textContent = base ? '生成自定义调试基座' : ios ? '构建并签名 IPA' : '构建 Release APK'
-	$('reveal').hidden = $('openBuild').hidden = true
+	resetResults()
 	$('timer').textContent = '00:00'
 	visibleLog.data = ''
 	steps.forEach((item) => (item.className = ''))
@@ -115,7 +117,6 @@ function showCertificate(cert, message = '', warning = false) {
 	$('certificateHint').classList.toggle('warning', warning)
 	$('generateTest').hidden = cert !== null || !!message || $('sign').checked
 	$('certificateDetails').hidden = !cert
-	$('copySha1').textContent = '复制 SHA1'
 	if (cert) {
 		const expires = new Date(cert.validTo)
 		const expired = expires < Date.now()
@@ -128,9 +129,46 @@ function showCertificate(cert, message = '', warning = false) {
 	}
 }
 $('generateTest').onclick = () => updateCertificate(true)
-$('copySha1').onclick = async () => {
-	await navigator.clipboard.writeText(certificate.sha1)
-	$('copySha1').textContent = '已复制 SHA1'
+$('generateStore').onclick = () => {
+	$('storeError').textContent = ''
+	$('storeDialog').showModal()
+}
+$('cancelStore').onclick = () => $('storeDialog').close()
+$('storeDialog').oncancel = (event) => {
+	if ($('storeFields').disabled) event.preventDefault()
+}
+$('storeDialog').onclose = () => $('storeForm').reset()
+$('storeForm').onsubmit = async (event) => {
+	event.preventDefault()
+	const alias = $('newAlias').value.trim()
+	const password = $('newPassword').value
+	if (password !== $('repeatPassword').value) {
+		$('storeError').textContent = '两次输入的密码不一致。'
+		$('repeatPassword').focus()
+		return
+	}
+	$('storeError').textContent = ''
+	$('storeFields').disabled = true
+	$('saveStore').textContent = '正在生成…'
+	try {
+		const store = await api.createStore(home, alias, password)
+		if (!store) return
+		$('store').value = store
+		$('alias').value = alias
+		$('storePassword').value = $('keyPassword').value = password
+		$('rememberPasswords').checked = false
+		$('rememberPasswords').disabled = !projectKey
+		savePreferences()
+		$('storeDialog').close()
+		$('certificateDetails').open = true
+		await updateCertificate()
+		$('certificateDetails').scrollIntoView({ block: 'nearest' })
+	} catch (error) {
+		$('storeError').textContent = error.message.replace(/^.*?Error: /, '')
+	} finally {
+		$('storeFields').disabled = false
+		$('saveStore').textContent = '生成并保存'
+	}
 }
 async function updateCertificate(create = false) {
 	if (!projectData || $('platform').value !== 'android') return showCertificate()
@@ -366,7 +404,7 @@ function updateSigning() {
 	$('signHint').hidden = projectData?.projectType !== 'uni-app'
 	$('signHint').textContent = own
 		? '请使用申请 AppKey 时登记的证书，可展开「证书指纹」核对 SHA1。'
-		: '测试签名也要匹配 AppKey。首次申请可先安装工具链，生成测试签名并复制 SHA1。若已绑定自有证书，请切换到「自有签名」。'
+		: '测试签名也要匹配 AppKey。首次申请可先安装工具链，生成测试签名并查看 SHA1。若已绑定自有证书，请切换到「自有签名」。'
 }
 function log(text) {
 	const chunk = text.replace(/\x1b\[[0-9;]*m/g, '').replaceAll('\r\n', '\n')
@@ -657,6 +695,7 @@ async function readProject() {
 	}
 	for (const id of names) $(id).value = previous[id] || initial[id] || ''
 	showCertificate()
+	$('generateStore').disabled = !data
 	$('online').checked = previous.online ?? true
 	$(previous.sign ? 'sign' : 'test').checked = true
 	if (!saved.ide && (ide === defaults.ide || ide === defaults.hx))
@@ -859,6 +898,62 @@ $('form').onsubmit = (event) => {
 	event.preventDefault()
 	if ($('start').type === 'submit' && !$('start').disabled) run('build')
 }
+function resetResults() {
+	for (const id of ['reveal', 'openBuild', 'artifact', 'installApk', 'diagnosis'])
+		$(id).hidden = true
+}
+function showArtifact({ file, details, skipped }) {
+	const { name, appid, identifier, version, code, signing, debugBase, bytes, abis } = details
+	const android = file.endsWith('.apk')
+	const method = {
+		'test': '测试签名',
+		'signed': '自有签名',
+		'debugging': '开发签名',
+		'enterprise': '企业签名',
+		'release-testing': 'Ad Hoc',
+		'app-store-connect': 'App Store'
+	}[signing]
+	$('artifactName').textContent = name || appid
+	$('artifactSize').textContent =
+		(android ? 'APK' : 'IPA') + ' · ' + (bytes / 1024 / 1024).toFixed(1) + ' MB'
+	$('artifactId').textContent = (android ? '包名' : 'Bundle ID') + '  ' + identifier
+	$('artifactMeta').textContent = [
+		'版本 ' + version + ' (' + code + ')',
+		debugBase ? '调试基座' : '正式包',
+		method
+	].join(' · ')
+	$('artifactAbis').hidden = !abis?.length
+	$('artifactAbis').textContent = '架构  ' + abis?.join(' / ')
+	$('artifactPath').textContent = file.split(/[\\/]/).at(-1)
+	$('artifactPath').title = file
+	$('artifactRisk').hidden = !skipped.length
+	$('artifactRisk').textContent = '风险包 · 已跳过 ' + skipped.join('、')
+	$('artifact').hidden = false
+	$('installApk').hidden = !android
+}
+function showHint(message, success = false) {
+	$('diagnosis').textContent = message
+	$('diagnosis').hidden = false
+	$('diagnosis').classList.toggle('installed', success)
+	log('\n' + message + '\n')
+}
+$('installApk').onclick = async () => {
+	$('config').inert = $('preferences').disabled = $('installApk').disabled = true
+	$('installApk').textContent = '安装中…'
+	$('diagnosis').hidden = true
+	try {
+		const device = await api.installApk()
+		if (device) showHint('已安装到 ' + device, true)
+	} catch (error) {
+		const message = error.message.replace(/^.*?Error: /, '').trim()
+		const hint = installHint(message)
+		if (hint !== message) log(message + '\n')
+		showHint('安装失败。' + hint)
+	} finally {
+		$('config').inert = $('preferences').disabled = $('installApk').disabled = false
+		$('installApk').textContent = '安装到真机'
+	}
+}
 $('reveal').onclick = () => api.reveal()
 $('openBuild').onclick = () =>
 	api.openBuild().then((error) => {
@@ -929,7 +1024,7 @@ async function run(action) {
 		if (!checking && !$('rememberPasswords').checked)
 			$('storePassword').value = $('keyPassword').value = ''
 	}
-	$('reveal').hidden = $('openBuild').hidden = true
+	resetResults()
 	$('start').disabled = $('fields').disabled = $('preferences').disabled = true
 	$('platform').disabled = true
 	if (!checking) {
@@ -990,17 +1085,12 @@ async function run(action) {
 				steps.forEach((item) => (item.className = 'done'))
 				$('reveal').hidden = false
 				$('reveal').title = result.file
+				showArtifact(result)
 			}
 		} else {
 			status(task + '失败，请查看日志', 'failed')
-			if (/No cached version|available for offline mode/i.test(taskOutput))
-				log('\n缺少离线依赖。请勾选「允许 Gradle 联网下载依赖」后重试。\n')
-			else if (
-				/No space left on device|ENOSPC|not enough space on the disk/i.test(taskOutput)
-			)
-				log('\n磁盘空间不足。请在环境设置中查看缓存占用，或更换工作目录。\n')
-			else if (/SDK location not found|lib[\\/]jvm.cfg/i.test(taskOutput))
-				log('\n请打开「环境设置」，重新检查 Android 工具链。\n')
+			const hint = diagnose(taskOutput)
+			if (hint) showHint(hint)
 		}
 	} catch (error) {
 		log(error.message.replace(/^.*?Error: /, '') + '\n')

@@ -346,5 +346,5 @@ app_project.save
 	)
 	const { ipa, binary } = archiveIos({ dir, profile, bundle, sign, hello })
 	verifyUniAppIos(binary, readPlist(join(binary, 'Info.plist')), plan, bundle, appKey)
-	return { ipa, code: exported.version.code, skipped: plan.plugins.skipped }
+	return { ipa, version: exported.version, skipped: plan.plugins.skipped }
 }

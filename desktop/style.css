@@ -529,8 +529,13 @@ input[type='checkbox'] {
 #signDetails > .online {
 	margin: 7px 0 0 auto;
 }
-#generateTest,
-#copySha1 {
+#storeError {
+	color: var(--danger);
+}
+#cancelStore {
+	margin-left: auto;
+}
+#generateTest {
 	color: var(--link);
 	font-size: 13px;
 	margin-top: 7px;
@@ -718,6 +723,53 @@ li.done::before {
 li.done::after {
 	background: #9cdabf;
 }
+#progress:has(#artifact:not([hidden])) ol {
+	display: none;
+}
+#artifact,
+#diagnosis {
+	font-size: 13px;
+	color: var(--muted);
+	padding: 12px var(--inset);
+	overflow: auto;
+	max-height: 25vh;
+	overflow-wrap: anywhere;
+}
+#artifact {
+	display: grid;
+	grid-template-columns: minmax(0, 1fr) auto;
+	gap: 3px 10px;
+}
+#artifactName {
+	color: #20232a;
+	font-size: 15px;
+}
+#artifactSize {
+	color: var(--success);
+	font-weight: 600;
+}
+#artifact span:not(#artifactSize) {
+	grid-column: 1/-1;
+}
+#artifactPath {
+	white-space: nowrap;
+	overflow: hidden;
+	text-overflow: ellipsis;
+	font-size: 12px;
+}
+#artifactRisk,
+#diagnosis {
+	color: var(--warning);
+}
+#diagnosis {
+	max-height: 12vh;
+	margin: 0;
+	background: #fff6e9;
+}
+#diagnosis.installed {
+	background: #effaf5;
+	color: var(--success);
+}
 .results,
 #download {
 	border-top: 1px solid var(--line);
@@ -725,6 +777,10 @@ li.done::after {
 }
 .results {
 	justify-content: flex-end;
+	flex-wrap: wrap;
+}
+#openBuild {
+	margin-right: auto;
 }
 .results:not(:has(button:not([hidden]))) {
 	display: none;
@@ -1071,6 +1127,12 @@ dialog p {
 	:root {
 		--space: 10px;
 		--input: 36px;
+	}
+	#progress:has(#artifact:not([hidden])) .build-summary {
+		min-height: 0;
+	}
+	#progress:has(#artifact:not([hidden])) .build-summary h2 {
+		display: none;
 	}
 	#form {
 		padding-bottom: 8px;

@@ -593,7 +593,7 @@ export async function buildIos({
 	)
 		throw new Error('IPA 的标识、版本或打包类型校验失败')
 	verifyVaporResources(join(binary, 'uni-app-x/apps', manifest.id, 'www'))
-	return { ipa, code: manifest.version.code }
+	return { ipa, version: manifest.version }
 }
 
 export function archiveIos({ dir, profile, bundle, sign, xcode, hello }) {

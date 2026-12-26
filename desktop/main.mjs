@@ -3,7 +3,7 @@ import { createHash } from 'node:crypto'
 import { spawn, execFile } from 'node:child_process'
 import { promisify } from 'node:util'
 import { setTimeout as wait } from 'node:timers/promises'
-import { existsSync, readFileSync, writeFileSync, rmSync } from 'node:fs'
+import { existsSync, statSync, readFileSync, writeFileSync, rmSync } from 'node:fs'
 import { join, resolve, isAbsolute } from 'node:path'
 import { pathToFileURL } from 'node:url'
 import { cacheItems, cacheUsage } from './cache.mjs'
@@ -19,6 +19,7 @@ let win
 let busy = false
 let cancelTask
 let resultFile
+let apk
 let buildDir
 
 if (!app.requestSingleInstanceLock()) {
@@ -162,6 +163,32 @@ ipcMain.handle('android-certificate', async (_, home, signing, create) => {
 	return (await platform).androidCertificate(join(home, '.local'), signing, create)
 })
 
+ipcMain.handle('create-store', async (_, home, alias, storePassword) => {
+	if (busy) throw new Error('请等待当前任务结束')
+	if (!isAbsolute(home)) throw new Error('请选择工作目录')
+	if (!/^[a-zA-Z0-9._-]+$/.test(alias))
+		throw new Error('别名请使用字母、数字、点、横线或下划线。')
+	if (!/^[!-~]{8,}$/.test(storePassword))
+		throw new Error('密码至少 8 位，请使用英文字母、数字或英文符号。')
+	const { createAndroidStore, toolchain } = await platform
+	const { keytool } = toolchain(join(home, '.local'))
+	if (!existsSync(keytool)) throw new Error('请先在环境设置中安装 Android 工具链。')
+	const { filePath } = await dialog.showSaveDialog(win, {
+		title: '保存新的 Android 签名文件',
+		defaultPath: 'release.p12',
+		filters: [{ name: 'PKCS12 签名文件', extensions: ['p12'] }]
+	})
+	if (!filePath) return
+	if (!/\.p12$/i.test(filePath)) throw new Error('请使用 .p12 后缀。')
+	busy = true
+	try {
+		await createAndroidStore(keytool, { store: filePath, alias, storePassword })
+		return filePath
+	} finally {
+		busy = false
+	}
+})
+
 ipcMain.handle('icon-url', (_, dir, icon) => pathToFileURL(resolve(dir, icon)).href)
 
 ipcMain.handle('credentials', async (_, scope, values) => {
@@ -256,6 +283,58 @@ ipcMain.handle('cache', async (_, home, id) => {
 	}
 })
 
+ipcMain.handle('install-apk', async () => {
+	if (busy || !apk) throw new Error('请先完成 Android 打包。')
+	busy = true
+	try {
+		const { adb, file, mtimeMs, size } = apk
+		const exec = promisify(execFile)
+		const { stdout } = await exec(adb, ['devices', '-l'], { windowsHide: true, timeout: 15000 })
+		const devices = stdout
+			.split(/\r?\n/)
+			.filter((line) => /^\S+\s+device\b/.test(line))
+			.map((line) => {
+				const serial = line.split(/\s/)[0]
+				const model = line.match(/\bmodel:(\S+)/)?.[1]
+				return { serial, label: model ? model + ' · ' + serial : serial }
+			})
+		if (!devices.length) {
+			if (/\sunauthorized\b/.test(stdout))
+				throw new Error('设备未授权，请解锁手机并允许 USB 调试后重试。')
+			if (/\soffline\b/.test(stdout)) throw new Error('设备已离线，请重新连接后重试。')
+			throw new Error('未发现设备，请连接 Android 手机，开启 USB 调试并允许此电脑调试。')
+		}
+		let device = devices[0]
+		if (devices.length > 1) {
+			const { response } = await dialog.showMessageBox(win, {
+				message: '选择要安装 APK 的设备',
+				buttons: ['取消', ...devices.map((d) => d.label)],
+				cancelId: 0,
+				defaultId: 0
+			})
+			if (!response) return
+			device = devices[response - 1]
+		}
+		const current = statSync(file, { throwIfNoEntry: false })
+		if (current?.mtimeMs !== mtimeMs || current.size !== size)
+			throw new Error('本次 APK 已移走或更改，请重新打包。')
+		const result = await exec(adb, ['-s', device.serial, 'install', '-r', file], {
+			windowsHide: true,
+			timeout: 120000
+		})
+		if (!/^Success\s*$/m.test(result.stdout))
+			throw new Error(result.stderr || result.stdout || '设备未确认安装成功。')
+		return device.label
+	} catch (error) {
+		if (error.code === 'ENOENT')
+			throw new Error('找不到 adb，请在环境设置中检查 Android 工具链。')
+		if (error.killed) throw new Error('设备响应超时，请查看手机上的安装提示。')
+		throw new Error([error.stdout, error.stderr].filter(Boolean).join('\n') || error.message)
+	} finally {
+		busy = false
+	}
+})
+
 ipcMain.handle('reveal', () => {
 	if (resultFile) shell.showItemInFolder(resultFile)
 })
@@ -286,7 +365,7 @@ async function stopTask(child) {
 ipcMain.handle('cancel-task', () => cancelTask?.())
 
 ipcMain.handle('run', async (_, action, config) => {
-	const { probeDirectory } = await platform
+	const { probeDirectory, toolchain } = await platform
 	if (busy) throw new Error('已有任务正在运行')
 	const {
 		home,
@@ -347,6 +426,7 @@ ipcMain.handle('run', async (_, action, config) => {
 		}
 	}
 	resultFile = null
+	apk = null
 	buildDir = null
 	const dir = join(home, '.local', setup && target === 'android' ? 'downloads' : '')
 	try {
@@ -390,6 +470,7 @@ ipcMain.handle('run', async (_, action, config) => {
 			return canceled
 		}
 		let skipped = []
+		let details
 		child.on('message', async (data) => {
 			if (data.confirmRisk) {
 				const { response } = await dialog.showMessageBox(win, {
@@ -411,6 +492,7 @@ ipcMain.handle('run', async (_, action, config) => {
 			if (data.file) {
 				resultFile = data.file
 				skipped = data.skipped
+				details = data.details
 			}
 		})
 		const code = await new Promise((resolve, reject) => {
@@ -418,7 +500,19 @@ ipcMain.handle('run', async (_, action, config) => {
 			child.once('close', resolve)
 		})
 		await stopping
+		if (code === 0 && !canceled && resultFile && details) {
+			const { size, mtimeMs } = statSync(resultFile)
+			details.bytes = size
+			if (target === 'android')
+				apk = {
+					file: resultFile,
+					size,
+					mtimeMs,
+					adb: toolchain(join(home, '.local')).adb
+				}
+		}
 		return {
+			details,
 			ok: code === 0 && (setup || checking || !!resultFile),
 			file: resultFile,
 			buildDir,

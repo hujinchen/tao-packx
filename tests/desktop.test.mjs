@@ -17,6 +17,7 @@ import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 import { _electron } from 'playwright-core'
 import { builder, host, toolchain } from '../platform.mjs'
+import { diagnose, installHint } from '../desktop/diagnosis.mjs'
 import { sdkVersion } from '../project.mjs'
 
 test('Windows 与两种 Mac 架构使用对应的 JDK 和 CLI', (t) => {
@@ -71,7 +72,7 @@ function mockToolchain(root, platform) {
 		tools.zipalign,
 		join(tools.tools, 'lib/apksigner.jar'),
 		join(root, 'android-sdk/platforms/android-36/android.jar'),
-		join(root, 'android-sdk/platform-tools/adb' + platform.exe)
+		tools.adb
 	]) {
 		mkdirSync(dirname(file), { recursive: true })
 		writeFileSync(file, '')
@@ -152,8 +153,12 @@ test('打包前检查不导出、不下载，清空日志不影响后续输出�
 				process.exitCode = 1
 				process.disconnect()
 			})`,
-			'process.send({file:"out-risk-test/demo.apk",buildDir:"build",skipped:[]})',
-			'process.send({file:"android_debug_vapor.apk",skipped:["demo"]})'
+			`const file = require('path').join(process.env.TAO_PACKX_OUTPUT,'demo.apk')
+			require('fs').writeFileSync(file,Buffer.alloc(1048576))
+			process.send({file, buildDir:"build",skipped:[],details:{name:'示例应用',identifier:'com.demo',version:'1.2',code:12,signing:'signed',abis:['arm64-v8a']}})`,
+			`const file = require('path').join(process.env.TAO_PACKX_HOME,'android_debug_vapor.apk')
+			require('fs').writeFileSync(file,'base')
+			process.send({file,skipped:["demo"],details:{name:'示例应用',identifier:'com.demo',version:'1.2',code:12,signing:'test',debugBase:true}})`
 		]
 		child.spawn = (program, args, options) =>
 			(globalThis.job = spawn(program, ['-e', jobs.shift()], options))
@@ -211,10 +216,60 @@ test('打包前检查不导出、不下载，清空日志不影响后续输出�
 	await page.click('#start')
 	await page.waitForSelector('#status.success:has-text("打包完成，校验通过")')
 	assert.equal(await page.isVisible('#openBuild'), true)
+	assert.match(
+		await page.textContent('#artifact'),
+		/示例应用.*APK.*1.0 MB.*com.demo.*1.2 \(12\).*自有签名.*arm64-v8a/s
+	)
+	assert.equal(await page.isVisible('#diagnosis'), false)
+	await app.evaluate(({ dialog }) => {
+		const child = process.getBuiltinModule('child_process')
+		globalThis.installs = []
+		globalThis.devices = [
+			'',
+			'a unauthorized',
+			'a offline',
+			'a device model:A\nb device model:B',
+			'a device model:A',
+			'a device',
+			'a device'
+		]
+		child.execFile = (program, args, options, callback) => {
+			if (!program.endsWith(process.platform === 'win32' ? 'adb.exe' : '/adb'))
+				throw new Error('未使用工作目录的 adb')
+			if (args[0] === 'devices')
+				return callback(null, {
+					stdout: 'List of devices attached\n' + globalThis.devices.shift()
+				})
+			globalThis.installs.push(args)
+			if (globalThis.installs.length === 2)
+				return callback(
+					Object.assign(new Error('adb'), {
+						stderr: 'Failure [INSTALL_FAILED_UPDATE_INCOMPATIBLE]'
+					})
+				)
+			callback(null, { stdout: 'Performing Streamed Install\nSuccess\n' })
+		}
+		dialog.showMessageBox = async () => ({ response: 2 })
+		process.getBuiltinModule('module').syncBuiltinESMExports()
+	})
+	for (const hint of ['未发现设备', '未授权', '离线', '已安装到 B', '签名与手机', '已安装到 a']) {
+		await page.click('#installApk')
+		await page.waitForSelector('#diagnosis:visible:has-text("' + hint + '")')
+	}
+	const file = join(output, 'demo.apk')
+	writeFileSync(file, 'changed')
+	await page.click('#installApk')
+	await page.waitForSelector('#diagnosis:has-text("移走或更改")')
+	assert.deepEqual(
+		await app.evaluate(() => globalThis.installs),
+		['b', 'a', 'a'].map((id) => ['-s', id, 'install', '-r', file])
+	)
 	await page.check('#debugBase')
-	assert.equal(await page.isVisible('#openBuild'), false)
+	for (const id of ['openBuild', 'installApk', 'artifact', 'diagnosis'])
+		assert.equal(await page.isVisible('#' + id), false)
 	await page.click('#start')
 	await page.waitForSelector('#status.success:has-text("风险打包")')
+	assert.match(await page.innerText('#artifact'), /调试基座.*测试签名.*风险包.*demo/s)
 })
 
 test('环境设置识别正式版，切换工具后按完整版本恢复普通 SDK', async (t) => {
@@ -644,6 +699,20 @@ test('包名按 AppID 生成，固定描述文件锁定 Bundle ID，通配符允
 		ipcMain.handle('profile-bundle', (_, path) => path.replace('.mobileprovision', ''))
 		ipcMain.removeHandler('run')
 		ipcMain.handle('run', (_, action, { bundle }) => {
+			if (action === 'build')
+				return {
+					ok: true,
+					file: '/demo.ipa',
+					skipped: [],
+					details: {
+						identifier: bundle,
+						name: 'iOS 示例',
+						version: '1.0',
+						code: '13',
+						signing: 'release-testing',
+						bytes: 1048576
+					}
+				}
 			globalThis.preflight = { action, bundle }
 			return { ok: true }
 		})
@@ -718,11 +787,19 @@ test('包名按 AppID 生成，固定描述文件锁定 Bundle ID，通配符允
 	await selectIos()
 	await page.waitForSelector('#bundle:not([readonly])')
 	assert.equal(await page.inputValue('#bundle'), 'com.demo.custom')
-	await page.evaluate(() => {
-		document.getElementById('message').textContent = '打包完成'
-		document.getElementById('timer').textContent = '01:20'
-		document.querySelector('li').className = 'done'
+	await app.evaluate(({ ipcMain }) => {
+		ipcMain.removeHandler('check')
+		ipcMain.handle('check', () => ({
+			tools: true,
+			builder: { kind: 'HBuilderX', version: '5.39' }
+		}))
 	})
+	await page.click('#preferences')
+	await page.click('#options .primary')
+	await page.click('#start')
+	await page.waitForSelector('#artifact:has-text("Ad Hoc")')
+	assert.match(await page.innerText('#artifact'), /IPA.*Bundle ID.*com.demo.custom.*1.0.*13/s)
+	assert.equal(await page.isVisible('#installApk'), false)
 	await page.check('#debugBase')
 	assert.equal(await page.innerText('#message'), '等待开始')
 	assert.equal(await page.innerText('#timer'), '00:00')
@@ -795,6 +872,85 @@ test('命令行可在没有 AppKey 时提前创建测试签名，再次执行复
 	assert.ok(!existsSync(join(project, 'unpackage')))
 })
 
+test('新建自有签名会自动读取指纹，保留原文件和密码隐私', async (t) => {
+	const tools = toolchain(join(process.cwd(), '.local'))
+	const jdk = existsSync(tools.keytool) ? tools.javaHome : process.env.JAVA_HOME
+	if (!jdk) return t.skip('需要本地 JDK')
+	const temp = mkdtempSync(join(tmpdir(), 'packx-new-key-'))
+	const store = join(temp, 'My Release.p12')
+	const { javaHome } = toolchain(join(temp, '.local'))
+	mkdirSync(dirname(javaHome), { recursive: true })
+	symlinkSync(jdk, javaHome, 'junction')
+	writeFileSync(join(temp, 'manifest.json'), '{"appid":"demo","app-android":{}}')
+	const app = await _electron.launch({
+		args: ['.', '--user-data-dir=' + join(temp, 'profile')],
+		env: { ...process.env, TAO_PACKX_HOME: temp, HBUILDER_PATH: temp }
+	})
+	t.after(async () => {
+		await app.close()
+		rmSync(temp, { recursive: true, force: true, maxRetries: 3 })
+	})
+	await app.evaluate(({ dialog }, filePath) => {
+		dialog.showSaveDialog = async () => ({ filePath })
+	}, store)
+	const page = await app.firstWindow()
+	page.setDefaultTimeout(12000)
+	await page.waitForSelector('#health.missing')
+	await page.fill('#project', temp)
+	await page.keyboard.press('Tab')
+	await page.check('#sign')
+	const password = 'local#test!123'
+	await page.click('#generateStore')
+	await page.fill('#newAlias', 'my_release')
+	await page.fill('#newPassword', password)
+	await page.fill('#repeatPassword', 'different')
+	await page.click('#saveStore')
+	await page.waitForSelector('#storeError:has-text("不一致")')
+	assert.ok(!existsSync(store))
+	await page.fill('#repeatPassword', password)
+	await page.click('#saveStore')
+	await page.waitForSelector('#certificateDetails[open]:has-text("SHA256")')
+	assert.equal(await page.inputValue('#store'), store)
+	assert.equal(await page.inputValue('#alias'), 'my_release')
+	for (const field of ['keyPassword', 'storePassword'])
+		assert.equal(await page.inputValue('#' + field), password)
+	assert.equal(await page.isChecked('#rememberPasswords'), false)
+	assert.equal(await page.inputValue('#newPassword'), '')
+	assert.ok(!(await page.evaluate(() => JSON.stringify(localStorage))).includes(password))
+	assert.ok(!(await page.innerText('#log')).includes(password))
+	const original = readFileSync(store)
+	await page.click('#generateStore')
+	await page.fill('#newPassword', password)
+	await page.fill('#repeatPassword', password)
+	await page.click('#saveStore')
+	await page.waitForSelector('#storeError:has-text("已存在")')
+	assert.deepEqual(readFileSync(store), original)
+	await page.click('#cancelStore')
+	assert.equal(await page.inputValue('#alias'), 'my_release')
+})
+
+test('按具体构建错误给出本地建议，未知错误保留原文', () => {
+	for (const [input, expected] of [
+		[
+			'Could not resolve dependencies: No cached version available for offline mode',
+			'离线依赖'
+		],
+		['Duplicate class foo found in modules A and B', '同一个类'],
+		['Manifest merger failed', '清单合并'],
+		['Could not resolve org.foo:lib:1.0', '仓库'],
+		['Keystore was tampered with', '证书库密码'],
+		['Failed to read key', '密钥密码'],
+		['SDK location not found', '工具链'],
+		['No profiles for com.demo', 'Bundle ID'],
+		['Provisioning profile "demo" has expired', '有效期'],
+		['No signing certificate "Apple Development" found', '钥匙串']
+	])
+		assert.ok(diagnose(input)?.includes(expected), input)
+	assert.equal(diagnose('BUILD FAILED'), undefined)
+	assert.match(installHint('INSTALL_FAILED_VERSION_DOWNGRADE'), /versionCode/)
+	assert.equal(installHint('other failure'), 'other failure')
+})
+
 test('安卓签名区预览证书指纹和有效期，更换签名时更新', async (t) => {
 	const temp = mkdtempSync(join(tmpdir(), 'packx-cert-'))
 	writeFileSync(join(temp, 'manifest.json'), '{"name":"demo","appid":"one","app-plus":{}}')
@@ -826,13 +982,6 @@ test('安卓签名区预览证书指纹和有效期，更换签名时更新', as
 	await page.waitForSelector('#certificateDetails[open]:has-text("12:34")')
 	assert.equal(await page.isVisible('#generateTest'), false)
 	assert.equal(await page.inputValue('#appkey'), '')
-	await page.evaluate(() => {
-		navigator.clipboard.writeText = async (text) => {
-			window.copied = text
-		}
-	})
-	await page.click('#copySha1')
-	assert.equal(await page.evaluate(() => window.copied), 'AB:CD')
 	await page.check('#sign')
 	assert.equal(await page.isVisible('#certificateDetails'), false)
 	await page.fill('#store', 'demo.jks')

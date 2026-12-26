@@ -36,7 +36,8 @@ node packx.mjs "D:\App\demo" --sdk "D:\DCloud\Android-SDK" --online
 
 - **包名** 普通 uni-app 和 uni-app x 都按 AppID 生成测试包名。例如 `__UNI__DEMO` 对应 `dev.taopackx.app__uni__demo`。桌面版可以直接修改，命令行用 `--package com.example.demo` 指定。更新已发布的应用时，请填写原包名并核对签名。
 - **测试签名** 默认使用工作目录下的 `.local/android-user/debug.keystore`，默认生成 Release APK，调试基座需另加 `--debug-base`。
-- **自有签名** 桌面版选好签名文件、填写别名和证书库密码后，可展开「证书指纹」查看 SHA1、SHA256 和有效期。命令行在打包命令后加 `--sign`，并提前在当前终端设置 `TAO_PACKX_STORE`（签名文件路径）、`TAO_PACKX_ALIAS`（别名）、`TAO_PACKX_STORE_PASSWORD`（证书库密码）和 `TAO_PACKX_KEY_PASSWORD`（密钥密码）。不要把密码写进仓库。
+- **新建自有签名** 选择项目并安装工具链后，点「自有签名 → 生成自有签名」。填写别名和至少 8 位的密码，确认后选择新的 `.p12` 文件路径。新证书有效期约 30 年，证书名称使用密钥别名。工具会自动填入文件、别名和两个相同的密码，并展开证书指纹。请妥善备份文件、别名和密码。更新已发布的应用时请沿用原签名。
+- **使用已有签名** 桌面版选好签名文件、填写别名和证书库密码后，可展开「证书指纹」查看 SHA1、SHA256 和有效期。命令行在打包命令后加 `--sign`，并提前在当前终端设置 `TAO_PACKX_STORE`（签名文件路径）、`TAO_PACKX_ALIAS`（别名）、`TAO_PACKX_STORE_PASSWORD`（证书库密码）和 `TAO_PACKX_KEY_PASSWORD`（密钥密码）。不要把密码写进仓库。
 - **Tao Unix 示例** 如果 `tao-unix` 与本仓库同级，且依赖已缓存，Windows 上可以双击 [pack-tao-unix.cmd](../pack-tao-unix.cmd)。脚本按 AppID 生成测试包名，使用项目里的 Tao 图标。
 
 [图标、目录和文件名](desktop.md#图标目录和文件名)

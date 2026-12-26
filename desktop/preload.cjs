@@ -9,6 +9,9 @@ contextBridge.exposeInMainWorld('taoPackX', {
 	profileBundle: (path) => ipcRenderer.invoke('profile-bundle', path),
 	androidCertificate: (home, signing, create) =>
 		ipcRenderer.invoke('android-certificate', home, signing, create),
+	createStore: (home, alias, password) =>
+		ipcRenderer.invoke('create-store', home, alias, password),
+	installApk: () => ipcRenderer.invoke('install-apk'),
 	iconUrl: (dir, icon) => ipcRenderer.invoke('icon-url', dir, icon),
 	credentials: (scope, values) => ipcRenderer.invoke('credentials', scope, values),
 	plugins: (options) => ipcRenderer.invoke('plugins', options),
