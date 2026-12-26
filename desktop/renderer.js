@@ -9,6 +9,7 @@ try {
 }
 const names = ['packageName', 'profile', 'output', 'alias', 'store']
 const projects = saved.projects || {}
+let recentProjects = saved.recentProjects || []
 let projectKey, projectPath
 let certificate, certificateRequest
 let iconOverrides = {}
@@ -270,8 +271,30 @@ function savePreferences() {
 	}
 	localStorage.setItem(
 		'preferences',
-		JSON.stringify({ project: saved.project, platform, home, ide: saved.ide, sdks, projects })
+		JSON.stringify({
+			project: saved.project,
+			platform,
+			home,
+			ide: saved.ide,
+			sdks,
+			projects,
+			recentProjects
+		})
 	)
+}
+function renderRecentProjects() {
+	const select = $('recentProjects')
+	select.replaceChildren(
+		new Option('选择最近使用的项目', ''),
+		...recentProjects.map(({ path, name }) => {
+			const option = document.createElement('option')
+			option.value = path
+			option.textContent = `${name} · ${path}`
+			return option
+		})
+	)
+	$('recentRow').hidden = !recentProjects.length
+	select.value = recentProjects.some(({ path }) => path === projectPath) ? projectPath : ''
 }
 $('resetPackage').onclick = () => {
 	$('packageName').value = projectData.packageName
@@ -600,6 +623,7 @@ function updateStart() {
 }
 async function readProject() {
 	const path = $('project').value.trim()
+	if ($('recentProjects').value !== path) $('recentProjects').value = ''
 	$('preflight').disabled = $('start').disabled = true
 	let error
 	const data = await api.project(path).catch((e) => {
@@ -642,8 +666,15 @@ async function readProject() {
 	)
 	updateSigning()
 	if (data) {
+		recentProjects = [
+			{ path, name: data.name || path.split(/[\\/]/).filter(Boolean).at(-1) },
+			...recentProjects.filter((recent) => recent.path !== path)
+		].slice(0, 5)
+		renderRecentProjects()
 		saved.projects = projects
 		savePreferences()
+	} else {
+		renderRecentProjects()
 	}
 	restoreSecret('rememberPasswords').then(updateCertificate)
 	const [hint] = await Promise.all([check(), restoreSecret('rememberAppkey')])
@@ -651,6 +682,10 @@ async function readProject() {
 }
 $('project').oninput = () => $('project').setCustomValidity('')
 $('project').onchange = readProject
+$('recentProjects').onchange = () => {
+	$('project').value = $('recentProjects').value
+	readProject()
+}
 for (const picker of document.querySelectorAll('.picker')) {
 	const field = picker.querySelector('input')
 	const button = document.createElement('button')
@@ -982,4 +1017,5 @@ async function run(action) {
 		}
 	}
 }
+renderRecentProjects()
 await readProject()
