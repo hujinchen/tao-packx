@@ -159,7 +159,7 @@ const iosProviders = {
 	'uni-share-weixin': ['ShareWeixinUniShareWeixin', 'ShareWeixinWxShare']
 }
 const serviceModules = new Set(['uni-location', 'uni-payment', 'uni-share', 'uni-oauth'])
-const aliases = { 'uni-getLocation':'uni-location','uni-map':'uni-map-tencent' }
+const aliases = { 'uni-getLocation': 'uni-location', 'uni-map': 'uni-map-tencent' }
 
 export function resolveIosModules(modules = {}, info = {}, entitlements = {}, appid = '') {
 	const selected = new Set(base)
@@ -414,13 +414,7 @@ export function prepareIos(project, resources, manifest, sdk, dir, debugBase = f
 			for (const name of readdirSync(res))
 				if (!name.startsWith('.')) appResources.push(join(res, name))
 	}
-	const { selected, registry } = vaporIosPlan(
-		project,
-		configIos,
-		manifest.id,
-		info,
-		entitlements
-	)
+	const { selected, registry } = vaporIosPlan(project, configIos, manifest.id, info, entitlements)
 	if (selected.has('uni-map-tencent')) {
 		appResources.push(join(sdk, 'Resources/uni-map-tencent.bundle'))
 		pods.DCloudUTSExtAPI = {
@@ -494,7 +488,7 @@ export function prepareIos(project, resources, manifest, sdk, dir, debugBase = f
 		}
 		if (name === 'AlipaySDK') appResources.push(join(path, 'AlipaySDK.bundle'))
 		// 静态服务库只链接到实现它们的 ExtAPI，避免在主应用或其他插件重复加载同名类。
-		if (['AlipaySDK','TencentLBS','DCloudPermissionLocation'].includes(name))
+		if (['AlipaySDK', 'TencentLBS', 'DCloudPermissionLocation'].includes(name))
 			extLibraries.push(path)
 		else linked.push(path)
 		if (
@@ -550,7 +544,7 @@ export function prepareIos(project, resources, manifest, sdk, dir, debugBase = f
 	writeFileSync(join(dir, 'Info.plist'), plist.build(info))
 	writeFileSync(join(dir, 'App.entitlements'), plist.build(entitlements))
 	const targets = []
-	const searchPaths = [...linked,...extLibraries]
+	const searchPaths = [...linked, ...extLibraries]
 	const commonSettings = {
 		...(wechat ? { SWIFT_INCLUDE_PATHS: ['$(inherited)', dir] } : {}),
 		LIBRARY_SEARCH_PATHS: [

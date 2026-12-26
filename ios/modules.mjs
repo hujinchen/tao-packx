@@ -186,15 +186,27 @@ export function podDependencies(config, id) {
 			throw new Error(id + ' CocoaPods 依赖请填写 name、version、source 或 repo')
 		let args
 		if (repo != null) {
-			if (!https(repo.git) || Object.entries(repo).some(([key, value]) =>
-				!['git', 'tag', 'branch', 'commit'].includes(key) || typeof value !== 'string' || !value.trim()
-			))
-				throw new Error(id + ' CocoaPods repo 需要 HTTPS git 地址和可选的 tag、branch 或 commit')
+			if (
+				!https(repo.git) ||
+				Object.entries(repo).some(
+					([key, value]) =>
+						!['git', 'tag', 'branch', 'commit'].includes(key) ||
+						typeof value !== 'string' ||
+						!value.trim()
+				)
+			)
+				throw new Error(
+					id + ' CocoaPods repo 需要 HTTPS git 地址和可选的 tag、branch 或 commit'
+				)
 			args = [repo]
 		} else {
-			if (typeof version !== 'string' || !/^(?:(?:~>|>=?|<=?|=|!=)\s*)?\d[\w.-]*$/.test(version))
+			if (
+				typeof version !== 'string' ||
+				!/^(?:(?:~>|>=?|<=?|=|!=)\s*)?\d[\w.-]*$/.test(version)
+			)
 				throw new Error(id + ' CocoaPods ' + name + ' 需要有效的 version 或 repo')
-			if (source != null && !https(source)) throw new Error(id + ' CocoaPods source 需要 HTTPS 地址')
+			if (source != null && !https(source))
+				throw new Error(id + ' CocoaPods source 需要 HTTPS 地址')
 			args = source ? [version, { source }] : [version]
 		}
 		if (pods[name] && JSON.stringify(pods[name]) !== JSON.stringify(args))

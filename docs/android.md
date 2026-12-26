@@ -53,11 +53,11 @@ node packx.mjs "D:\App\demo" --sdk "D:\DCloud\Android-SDK" --online
 
 支持网络、图片、音视频、相机、扫码、文件、WebView 等模块。第三方服务需要自行配置账号、包名和签名。下表中的字段位于 `app-android.distribute.modules` 下。
 
-| 服务           | 关键配置                                                                                                                                     |
-| -------------- | -------------------------------------------------------------------------------------------------------------------------------------------- |
-| 定位和地图     | 系统定位用 `uni-location.system`。腾讯定位可用 `uni-location.tencent.key` 或 `uni-getLocation.tencent.key`，腾讯地图用 `uni-map.tencent.key` |
-| 支付           | 支付宝用 `uni-payment.alipay`，微信支付填写 `uni-payment.wxpay.appid`                                                                        |
-| 微信登录和分享 | 填写 `uni-oauth.weixin.appid`、`uni-share.weixin.appid`，同一应用的微信支付、登录和分享要用一致的 AppID                                      |
+| 服务           | 关键配置                                                                                                                                                                                                                                                                                                                   |
+| -------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| 定位和地图     | 系统定位用 `uni-location.system`。腾讯定位可用 `uni-location.tencent.key` 或 `uni-getLocation.tencent.key`，腾讯地图用 `uni-map.tencent.key`                                                                                                                                                                               |
+| 支付           | 支付宝用 `uni-payment.alipay`，微信支付填写 `uni-payment.wxpay.appid`                                                                                                                                                                                                                                                      |
+| 微信登录和分享 | 填写 `uni-oauth.weixin.appid`、`uni-share.weixin.appid`，同一应用的微信支付、登录和分享要用一致的 AppID                                                                                                                                                                                                                    |
 | 国内基础推送   | 启用 `Push` 模块后，在 `nativeResources/android/manifestPlaceholders.json` 中填写 `GETUI_APPID`、`plus.unipush.appid`、`plus.unipush.appkey` 和 `plus.unipush.appsecret`。也可在 `app-plus.distribute.sdkConfigs.push.unipush` 中设置 `appid`、`appkey` 和 `appsecret`。已接入 UniPush 基础通道，厂商推送和 FCM 仍未接入。 |
 
 项目原生资源放在 `nativeResources/android/`，项目清单放在根目录的 `AndroidManifest.xml`。工具会接入插件源码、本地库和 Maven 依赖。复杂 Gradle 脚本、私有仓库认证、广告、一键登录和实人认证暂未适配。

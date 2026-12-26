@@ -66,7 +66,8 @@ function addPlugin(plugin, hello, info, entitlements) {
 		name: id,
 		dependencies: Object.fromEntries(
 			Object.entries(bundle.dependencies.pods).map(([name, args]) => [
-				name, args.filter((arg) => typeof arg === 'string')
+				name,
+				args.filter((arg) => typeof arg === 'string')
 			])
 		),
 		version: '1.0.0',
@@ -303,7 +304,12 @@ export function verifyUniAppIos(app, info, plan, bundle, appKey) {
 		['app-service.js', 'app-config.js'].some((file) => !existsSync(join(www, file)))
 	)
 		throw new Error('IPA 标识、版本、AppKey 或发行资源校验失败')
-	if (plugins.modulePlan.names.includes('Push') && ['appid','appkey','appsecret'].some(key=>info.getui?.[key] !== plugins.modulePlan.info.getui[key]))
+	if (
+		plugins.modulePlan.names.includes('Push') &&
+		['appid', 'appkey', 'appsecret'].some(
+			(key) => info.getui?.[key] !== plugins.modulePlan.info.getui[key]
+		)
+	)
 		throw new Error('IPA 的 UniPush 配置与项目不匹配')
 	if (plugins.nativePlugins.length) {
 		const entries = (info.dcloud_uniplugins ?? []).flatMap((entry) => entry.plugins)

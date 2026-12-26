@@ -1,12 +1,16 @@
 # 更新日志
 
-## 未发布
+## [1.5.0](https://github.com/hujinchen/tao-packx/compare/v1.3.1...v1.5.0)
 
 - 桌面版可生成 Android 自有签名，自动填入签名配置并展示证书指纹。
 - 打包成功后展示 APK 和 IPA 详情。Android 支持将本次 APK 安装到连接的设备，多台可用时可选择目标。
 - 检查和构建失败时，在进度下方显示常见依赖、清单、签名及描述文件错误的处理建议。
+- Vapor iOS 扩大原生服务支持范围，接入系统和腾讯定位、腾讯地图、微信登录/支付/分享及支付宝支付。
+- 普通 uni-app Android 和 iOS 支持 UniPush 国内基础推送，并可配置推送参数；iOS 会按描述文件配置 APNs 环境。
+- 普通 uni-app 原生插件支持更多 Android 依赖声明，以及 iOS CocoaPods 依赖、源和 Git 仓库。
+- 扩展普通 uni-app Android 与 iOS 的原生插件兼容范围，并完善相关构建校验。
 
-## [1.3.1](https://github.com/hujinchen/tao-packx/compare/v1.3.0...master)
+## [1.3.1](https://github.com/hujinchen/tao-packx/compare/v1.3.0...v1.3.1)
 
 - Android 支持在首次打包前生成测试签名。安装工具链后，可在桌面版点击「生成测试签名」并复制 SHA1，用于申请 DCloud AppKey。命令行可用 `--test-certificate`，已有测试签名会直接复用。
 - 普通 uni-app 预检会提前提示未适配的服务商、微信 AppID 缺失或冲突、一键登录参数缺失和 iOS 微信 Universal Links 缺失。Vapor Android 也会在导出前检查个推 AppID 和推送通道配置。
