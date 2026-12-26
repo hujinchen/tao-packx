@@ -7,7 +7,8 @@ contextBridge.exposeInMainWorld('taoPackX', {
 	check: (config) => ipcRenderer.invoke('check', config),
 	project: (dir) => ipcRenderer.invoke('project', dir),
 	profileBundle: (path) => ipcRenderer.invoke('profile-bundle', path),
-	androidCertificate: (home, signing) => ipcRenderer.invoke('android-certificate', home, signing),
+	androidCertificate: (home, signing, create) =>
+		ipcRenderer.invoke('android-certificate', home, signing, create),
 	iconUrl: (dir, icon) => ipcRenderer.invoke('icon-url', dir, icon),
 	credentials: (scope, values) => ipcRenderer.invoke('credentials', scope, values),
 	plugins: (options) => ipcRenderer.invoke('plugins', options),

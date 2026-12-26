@@ -160,7 +160,7 @@ export function resolveModules(modules = {}) {
 				libs.add(lib + '-' + name)
 				providers.push({ name, service, class: 'uts.sdk.modules.DCloudUni' + type })
 				if (name === 'weixin' || name === 'wxpay') {
-					const id = options[name]?.appid
+					const id = options[name]?.appid?.trim()
 					if (!id || (placeholders.WX_APPID && placeholders.WX_APPID !== id))
 						throw new Error(lib + ' 请配置一致的微信 appid')
 					placeholders.WX_APPID = id
@@ -182,8 +182,9 @@ export function resolveModules(modules = {}) {
 		const key =
 			modules['uni-map']?.tencent?.key ||
 			modules['uni-map-tencent']?.key ||
-			modules['uni-location']?.tencent?.key
-		if (!key) throw new Error('腾讯地图或定位缺少 tencent.key')
+			modules['uni-location']?.tencent?.key ||
+			modules['uni-getLocation']?.tencent?.key
+		if (!key?.trim()) throw new Error('腾讯地图或定位缺少 tencent.key')
 		metadata.TencentMapSDK = key
 	}
 	return {

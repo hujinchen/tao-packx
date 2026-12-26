@@ -1,10 +1,11 @@
 import test from 'node:test'
+import { spawnSync } from 'node:child_process'
 import assert from 'node:assert/strict'
 import { mkdtempSync, mkdirSync, readFileSync, writeFileSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 import AdmZip from 'adm-zip'
-import { prepareNative, verifyRegistration } from '../native.mjs'
+import { prepareNative, verifyRegistration, vaporAndroidPlan } from '../native.mjs'
 import { resolveModules } from '../modules.mjs'
 import { readExport, projectInfo, verifyDebugBase, debugBasePath } from '../project.mjs'
 
@@ -212,4 +213,45 @@ test('Vapor 基座按需接入调试服务，正式包隔离，文件名遵循 H
 		['ios', 'uni-app-x', 'iOS_debug.ipa']
 	])
 		assert.equal(debugBasePath(project, platform, type), join(project, 'unpackage/debug', file))
+})
+
+test('Vapor 定位别名、推送占位符和目标 SDK 在预检与构建中使用相同配置', (t) => {
+	const modules = { 'uni-getLocation': { tencent: { key: 'test-key' } }, 'uni-push': {} }
+	const distribute = { modules, targetSdkVersion: '35' }
+	const { project, put, plan, plugin } = fixture(t, distribute)
+	const source = { 'app-android': { distribute } }
+	assert.throws(() => vaporAndroidPlan(project, source), /个推 AppID/)
+	put('nativeResources/android/manifestPlaceholders.json', { GETUI_APPID: 'push-id' })
+	for (const data of [vaporAndroidPlan(project, source), plan()]) {
+		assert.equal(data.targetSdk, 35)
+		assert.equal(data.metadata.TencentMapSDK, 'test-key')
+		assert.equal(data.placeholders.PUSH_APPID, 'push-id')
+	}
+	assert.equal(vaporAndroidPlan(project, {}).targetSdk, 36)
+	assert.equal(
+		vaporAndroidPlan(project, { app: { distribute: { android: { targetSdkVersion: 34 } } } })
+			.targetSdk,
+		34
+	)
+	plugin('demo', 'config.json', { minSdkVersion: 36 })
+	assert.throws(plan, /demo.*minSdkVersion.*targetSdkVersion/)
+})
+
+test('命令行在查找开发工具前阻断不支持的编译模式、无效版本和缺失推送参数', (t) => {
+	const { project, put } = fixture(t)
+	for (const [config, issue] of [
+		[{ 'uni-app-x': { vapor: false } }, /启用 uni-app-x.vapor/],
+		[{ 'uni-app-x': { 'vapor': true, 'vapor-render-target': 'nativecode' } }, /bytecode/],
+		[{ versionCode: '1.5' }, /versionCode/],
+		[{ 'app-android': { distribute: { modules: { 'uni-push': {} } } } }, /个推 AppID/],
+		[{ 'app-android': { distribute: { targetSdkVersion: 37 } } }, /targetSdkVersion/]
+	]) {
+		put('manifest.json', { 'appid': 'demo', 'uni-app-x': { vapor: true }, ...config })
+		const result = spawnSync(process.execPath, ['packx.mjs', project, '--check'], {
+			encoding: 'utf8',
+			env: { ...process.env, HBUILDER_PATH: 'missing' }
+		})
+		assert.equal(result.status, 1)
+		assert.match(result.stderr, issue)
+	}
 })

@@ -70,6 +70,13 @@ export function projectInfo(dir, data = projectManifest(dir)) {
 	const uniAppX =
 		!!(data['uni-app-x'] || (!data['app-plus'] && (data['app-android'] || data['app-ios']))) ||
 		existsSync(join(dir, 'App.uvue'))
+	const x = data['uni-app-x']
+	const vaporIssue =
+		x?.vapor === false
+			? '当前工具仅支持 Vapor 字节码，请在 manifest.json 中启用 uni-app-x.vapor。'
+			: x?.['vapor-render-target'] === 'nativecode'
+				? '当前工具仅支持 Vapor 字节码，请将 vapor-render-target 改为 bytecode。'
+				: ''
 	const legacy = data['app-plus']?.distribute
 	const ios = uniAppX ? data['app-ios']?.distribute : legacy?.ios
 	const shared = uniAppX ? data.app?.distribute?.icons : legacy?.icons
@@ -78,6 +85,8 @@ export function projectInfo(dir, data = projectManifest(dir)) {
 		name: data?.name,
 		version: data?.versionName,
 		projectType: uniAppX ? 'uni-app-x' : 'uni-app',
+		vapor: x?.vapor === true && !vaporIssue,
+		vaporIssue,
 		packageName: id ? 'dev.taopackx.app' + id : '',
 		bundle: ios?.bundleId || ios?.bundleid || '',
 		icons: {
@@ -102,6 +111,12 @@ export function validatePackage(name) {
 	if (!/^[a-zA-Z][a-zA-Z0-9_]*(?:\.[a-zA-Z][a-zA-Z0-9_]*)+$/.test(name ?? '')) {
 		throw new Error('请用 --package 指定 Android 包名，例如 dev.taopackx.demo')
 	}
+}
+
+export function validateAndroidVersion(code) {
+	if (typeof code === 'string' && /^[1-9]\d*$/.test(code)) code = Number(code)
+	if (!Number.isInteger(code) || code < 1 || code > 2147483647)
+		throw new Error('Android versionCode 必须是 1 到 2147483647 的整数')
 }
 
 function checkVersion(source, exported) {
@@ -152,7 +167,11 @@ export function readExport(
 		throw new Error('导出的 AppID 与源项目或资源目录不一致')
 	checkVersion(source, m)
 	const x = m['uni-app-x']
-	if (!x?.vapor || x.compilerVersion !== runtimeVersion(version))
+	if (
+		x?.vapor !== true ||
+		x['vapor-render-target'] === 'nativecode' ||
+		x.compilerVersion !== runtimeVersion(version)
+	)
 		throw new Error(
 			'请使用 ' +
 				version +

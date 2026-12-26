@@ -5,6 +5,7 @@ import { resolve, join, dirname } from 'node:path'
 import { parseArgs } from 'node:util'
 import { once } from 'node:events'
 import {
+	validateAndroidVersion,
 	validatePackage,
 	verifyDebugBase,
 	debugBasePath,
@@ -24,11 +25,15 @@ import {
 	probeDirectory,
 	androidCertificate
 } from './platform.mjs'
-import { prepareNative, verifyRegistration } from './native.mjs'
+import { prepareNative, verifyRegistration, vaporAndroidPlan } from './native.mjs'
 
 const root = import.meta.dirname
 const workspace = resolve(process.env.TAO_PACKX_HOME || root)
 const local = join(workspace, '.local')
+
+function printCertificate(cert) {
+	console.log('证书 SHA1', cert.sha1, '\n证书 SHA256', cert.sha256, '\n有效期至', cert.validTo)
+}
 
 async function main() {
 	const { positionals, values } = parseArgs({
@@ -37,6 +42,7 @@ async function main() {
 			'platform': { type: 'string', default: 'android' },
 			'check-plugins': { type: 'boolean' },
 			'check': { type: 'boolean' },
+			'test-certificate': { type: 'boolean' },
 			'allow-missing-plugins': { type: 'boolean' },
 			'sdk': { type: 'string' },
 			'appkey': { type: 'string' },
@@ -60,6 +66,7 @@ async function main() {
 		console.log(
 			'只预检普通 uni-app 插件：node packx.mjs <项目目录> --check-plugins [--platform android|ios]'
 		)
+		console.log('--test-certificate 生成或读取 Android 测试签名并显示证书指纹，无需 AppKey')
 		console.log('--check 只检查本地打包配置、输出目录和签名信息，不下载、不导出、不构建')
 		console.log('允许缺失第三方原生插件继续构建：--allow-missing-plugins（风险包）')
 		console.log(
@@ -78,6 +85,26 @@ async function main() {
 	const source = projectManifest(project)
 	const info = projectInfo(project, source)
 	const classic = info.projectType === 'uni-app'
+	if (!values['check-plugins'] && !source.appid)
+		throw new Error('请在 manifest.json 中填写 AppID')
+	if (values['test-certificate']) {
+		if (values.platform !== 'android' || values.sign || values.check || values['check-plugins'])
+			throw new Error('--test-certificate 仅用于 Android 测试签名，请单独使用')
+		const packageName = values.package ?? info.packageName
+		validatePackage(packageName)
+		console.log('AppID', source.appid, 'Android 包名', packageName)
+		printCertificate(await androidCertificate(local, null, true))
+		return
+	}
+	if (info.vaporIssue) throw new Error(info.vaporIssue)
+	if (!classic && !info.vapor)
+		console.warn('未确认 uni-app x 的编译模式，仅支持 Vapor 字节码，导出后将再次检查。')
+	if (
+		values.platform === 'android' &&
+		!values['check-plugins'] &&
+		source.versionCode !== undefined
+	)
+		validateAndroidVersion(source.versionCode)
 	if (values['allow-missing-plugins'] && !classic)
 		throw new Error('--allow-missing-plugins 仅用于普通 uni-app 项目')
 	if (values['check-plugins'] && !classic) throw new Error('插件预检仅适用于普通 uni-app')
@@ -120,8 +147,8 @@ async function main() {
 		)
 			throw new Error('插件或官方模块预检未通过，请处理上方问题。')
 	} else if (values.platform === 'android') {
-		const { resolveModules } = await import('./modules.mjs')
-		resolveModules(source['app-android']?.distribute?.modules)
+		const plan = vaporAndroidPlan(project, source)
+		console.log('Vapor Android minSdk', plan.minSdk, 'targetSdk', plan.targetSdk)
 	} else {
 		const { resolveIosModules } = await import('./ios.mjs')
 		resolveIosModules(source['app-ios']?.distribute?.modules)
@@ -146,7 +173,6 @@ async function main() {
 			tool.version
 		)
 	} else if (values.sdk || values.appkey) throw new Error('--sdk 和 --appkey 仅用于普通 uni-app')
-	if (!source.appid) throw new Error('请在 manifest.json 中填写 AppID')
 	const baseFile = debugBase && debugBasePath(project, values.platform, info.projectType)
 	const output = baseFile
 		? dirname(baseFile)
@@ -301,16 +327,8 @@ async function main() {
 		}
 	)
 	process.send?.({ certificate: cert })
-	if (cert) {
-		console.log(
-			'证书 SHA1',
-			cert.sha1,
-			'\n证书 SHA256',
-			cert.sha256,
-			'\n有效期至',
-			cert.validTo
-		)
-	} else console.log('首次构建时将创建测试签名，完成后可查看证书指纹。')
+	if (cert) printCertificate(cert)
+	else console.log('首次构建时将创建测试签名，也可提前用 --test-certificate 生成并查看指纹。')
 	if (classic) console.log('请自行核对 AppKey 与 AppID、包名和证书 SHA1 的绑定。')
 	if (checkOnly()) return
 	if (!classic) sdk = await ensureVaporSdk(local, 'android', tool.version)
@@ -319,6 +337,7 @@ async function main() {
 	if (classic) env.TAO_PACKX_APPKEY = appkey
 	else delete env.TAO_PACKX_APPKEY
 	const { resources, manifest } = await exportApp(project, 'android', source, tool)
+	if (source.versionCode === undefined) validateAndroidVersion(manifest.version?.code)
 	const inspection = classic ? await checkExportedPlugins(resources) : null
 	if (classic && !inspection) return
 	const signing = values.sign ? 'signed' : 'test'
@@ -345,9 +364,16 @@ async function main() {
 				dir: nativeDir,
 				packageName
 			})
-		: prepareNative(project, resources, manifest, nativeDir, debugBase)
+		: prepareNative(project, resources, manifest, nativeDir, debugBase, source)
 	writeFileSync(join(nativeDir, 'icons.json'), JSON.stringify(icons))
-	console.log('Android minSdk', native.minSdk, 'ABI', native.abis.join(', '))
+	console.log(
+		'Android minSdk',
+		native.minSdk,
+		'targetSdk',
+		native.targetSdk,
+		'ABI',
+		native.abis.join(', ')
+	)
 	console.log(
 		'原生插件',
 		native.plugins.map((p) => p.id).join(', ') || '无',
@@ -438,6 +464,8 @@ async function main() {
 	run(zipalign, ['-c', '-P', '16', '4', apk])
 	const badging = run(aapt2, ['dump', 'badging', apk], { stdio: 'pipe' })
 	const xmltree = run(aapt, ['dump', 'xmltree', apk, 'AndroidManifest.xml'], { stdio: 'pipe' })
+	if (!badging.includes(`targetSdkVersion:'${native.targetSdk}'`))
+		throw new Error('APK 的 targetSdkVersion 与打包配置不一致')
 	verifyDebugBase(xmltree, classic, debugBase)
 	if (classic)
 		uni.verifyUniApk({

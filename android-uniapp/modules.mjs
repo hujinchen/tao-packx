@@ -1,5 +1,6 @@
 import { writeFileSync, mkdirSync, readdirSync } from 'node:fs'
 import { join } from 'node:path'
+import { androidSettings, applyMinSdk, coordinate, readConfig } from '../native.mjs'
 
 const names = {
 	Camera: 'io.dcloud.js.camera.CameraFeatureImpl',
@@ -19,11 +20,82 @@ export const androidModuleNames = new Set([
 	'UniNView'
 ])
 
+export function androidModulePlan(project, plus, plugins, uts) {
+	const settings = androidSettings(plus.distribute?.android)
+	const maven = []
+	for (const { id, config } of [
+		...plugins.filter((p) => p.bundle).map((p) => ({ id: p.id, config: p.bundle.config })),
+		...uts.filter((p) => !p.issue).map((p) => ({ id: p.name, config: p.config }))
+	]) {
+		applyMinSdk(settings, config.minSdkVersion, id)
+		if (config.abis?.length) {
+			settings.abis = settings.abis.filter((abi) => config.abis.includes(abi))
+			if (!settings.abis.length) throw new Error(id + ' 与应用或其他插件没有共同 ABI')
+		}
+		for (const dep of config.dependencies ?? []) maven.push(coordinate(dep, id))
+	}
+	const placeholdersPath = join(project, 'nativeResources/android/manifestPlaceholders.json')
+	const placeholders = readConfig(placeholdersPath)
+	const configs = plus.distribute?.sdkConfigs ?? {}
+	const providers = {
+		'payment.alipay': ['AliPay', 'io.dcloud.feature.payment.alipay.AliPay'],
+		'payment.weixin': ['Payment-Weixin', 'io.dcloud.feature.payment.weixin.WeiXinPay'],
+		'share.weixin': ['Weixin', 'io.dcloud.share.mm.WeiXinApiManager'],
+		'oauth.weixin': ['OAuth-Weixin', 'io.dcloud.feature.oauth.weixin.WeiXinOAuthService'],
+		'oauth.univerify': ['OAuth-IGETui', 'io.dcloud.feature.igetui.GeTuiOAuthService']
+	}
+	const services = {}
+	let wxid
+	for (const name of Object.keys(plus.modules ?? {})) {
+		const group = name.toLowerCase()
+		if (!['geolocation', 'payment', 'oauth', 'share'].includes(group)) continue
+		services[group] = []
+		for (const [service, cfg] of Object.entries(configs[group] ?? {})) {
+			if (cfg.__platform__ && !cfg.__platform__.includes('android')) continue
+			if (group === 'geolocation') {
+				if (service !== 'system')
+					throw new Error('普通 uni-app Android 尚未适配定位服务 ' + service)
+				continue
+			}
+			const entry = providers[group + '.' + service]
+			if (!entry) throw new Error('普通 uni-app Android 未适配服务 ' + group + '.' + service)
+			services[group].push([service, entry])
+			if (service === 'univerify') {
+				const id = cfg.appid || placeholders.GY_APP_ID || placeholders.GETUI_APPID
+				if (!id?.trim())
+					throw new Error(
+						[
+							'一键登录缺少离线应用 ID（GY_APP_ID）。',
+							'1. 登录 DCloud 开发者中心 https://dev.dcloud.net.cn/',
+							'   在「一键登录 → 应用管理」复制当前应用的「一键登录应用ID（离线打包使用）」。',
+							'2. 新建或打开以下文件，已有配置请保留。',
+							placeholdersPath,
+							'3. 将复制的 ID 填入空引号内，保存后重新打包。',
+							'{ "GY_APP_ID": "" }'
+						].join('\n')
+					)
+				Object.assign(placeholders, {
+					GY_APP_ID: id,
+					GETUI_APPID: id,
+					GT_INSTALL_CHANNEL: 'HBuilder'
+				})
+			} else if (service === 'weixin') {
+				const id = cfg.appid?.trim()
+				if (!id || (wxid && wxid !== id))
+					throw new Error('微信支付、分享与登录请填写一致的 appid')
+				wxid = id
+			}
+		}
+	}
+	return { settings, maven, placeholders, services, wxid }
+}
+
 // 普通 Android 离线 SDK 按功能选择库，不能把示例工程中的全部服务打入应用。
 export function androidModules({
 	sdk,
 	dir,
-	placeholdersPath,
+	services,
+	wxid,
 	packageName,
 	plus,
 	properties,
@@ -61,7 +133,6 @@ export function androidModules({
 		plan.maven.push('com.squareup.okhttp3:okhttp:3.12.12')
 	}
 	const modules = plus.modules ?? {}
-	const configs = plus.distribute?.sdkConfigs ?? {}
 	const features = properties.getElementsByTagName('features')[0]
 	if (!features) throw new Error('SDK 的 dcloud_properties.xml 缺少 features')
 	function register(parent, tag, name, value) {
@@ -76,16 +147,7 @@ export function androidModules({
 		item.setAttribute('value', value)
 		return item
 	}
-	const providers = {
-		'payment.alipay': ['AliPay', 'io.dcloud.feature.payment.alipay.AliPay'],
-		'payment.weixin': ['Payment-Weixin', 'io.dcloud.feature.payment.weixin.WeiXinPay'],
-		'share.weixin': ['Weixin', 'io.dcloud.share.mm.WeiXinApiManager'],
-		'oauth.weixin': ['OAuth-Weixin', 'io.dcloud.feature.oauth.weixin.WeiXinOAuthService'],
-		'oauth.univerify': ['OAuth-IGETui', 'io.dcloud.feature.igetui.GeTuiOAuthService']
-	}
 	const wxCallbacks = {}
-	const placeholders = plan.placeholders
-	let wxid
 	const allow = (...items) => permissions(items.map((p) => 'android.permission.' + p))
 	allow('INTERNET', 'ACCESS_NETWORK_STATE')
 	for (const name of Object.keys(modules)) {
@@ -114,9 +176,6 @@ export function androidModules({
 		}
 		if (name === 'Geolocation') {
 			allow('ACCESS_FINE_LOCATION', 'ACCESS_COARSE_LOCATION', 'ACCESS_WIFI_STATE')
-			for (const [key, cfg] of Object.entries(configs.geolocation ?? {}))
-				if (key !== 'system' && (!cfg.__platform__ || cfg.__platform__.includes('android')))
-					throw new Error('普通 uni-app Android 尚未适配定位服务 ' + key)
 			continue
 		}
 		if (name === 'Record') {
@@ -133,39 +192,13 @@ export function androidModules({
 		}
 		if (name === 'Camera' || name === 'Barcode') allow('CAMERA')
 		const group = name.toLowerCase()
-		if (!['payment', 'oauth', 'share'].includes(group)) continue
-		for (const [service, cfg] of Object.entries(configs[group] ?? {})) {
-			if (cfg.__platform__ && !cfg.__platform__.includes('android')) continue
-			const entry = providers[group + '.' + service]
-			if (!entry) throw new Error('普通 uni-app Android 未适配服务 ' + group + '.' + service)
+		for (const [service, entry] of services[group] ?? []) {
 			include(group + '-' + service + '-release')
 			register(feature, 'module', ...entry)
-			if (service === 'univerify') {
-				const id = cfg.appid || placeholders.GY_APP_ID || placeholders.GETUI_APPID
-				if (!id)
-					throw new Error(
-						[
-							'一键登录缺少离线应用 ID（GY_APP_ID）。',
-							'1. 登录 DCloud 开发者中心 https://dev.dcloud.net.cn/',
-							'   在「一键登录 → 应用管理」复制当前应用的「一键登录应用ID（离线打包使用）」。',
-							'2. 新建或打开以下文件，已有配置请保留。',
-							placeholdersPath,
-							'3. 将复制的 ID 填入空引号内，保存后重新打包。',
-							'{ "GY_APP_ID": "" }'
-						].join('\n')
-					)
-				Object.assign(placeholders, {
-					GY_APP_ID: id,
-					GETUI_APPID: id,
-					GT_INSTALL_CHANNEL: 'HBuilder'
-				})
-			} else if (service === 'alipay') {
+			if (service === 'alipay') {
 				plan.maven.push('com.alipay.sdk:alipaysdk-android:15.8.11')
 				allow('ACCESS_WIFI_STATE')
-			} else {
-				if (!cfg.appid || (wxid && wxid !== cfg.appid))
-					throw new Error('微信支付、分享与登录请填写一致的 appid')
-				wxid = cfg.appid
+			} else if (service === 'weixin') {
 				// 分享和登录共用入口，启用微信登录时沿用 SDK 示例的登录基类。
 				if (group === 'payment')
 					wxCallbacks.WXPayEntryActivity =

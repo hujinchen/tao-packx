@@ -11,51 +11,8 @@ import {
 import { dirname, join, resolve } from 'node:path'
 import { createHash } from 'node:crypto'
 import { readConfig } from './native.mjs'
-import { androidModuleNames } from './android-uniapp/modules.mjs'
-
-const iosMapping = {
-	'Camera': 'CameraGallery',
-	'Record': 'Audio',
-	'Gallery': 'CameraGallery',
-	'VideoPlayer': 'Video',
-	'OAuth': 'Oauth',
-	'Webview-x5': null,
-	'UniNView': null
-}
-const iosSupported = new Set([
-	'CameraGallery',
-	'Video',
-	'Barcode',
-	'Oauth',
-	'Payment',
-	'Share',
-	'Geolocation',
-	'FacialRecognitionVerify',
-	'Accelerometer',
-	'Contacts',
-	'Messaging',
-	'Proximity',
-	'Fingerprint',
-	'FaceId',
-	'BlueTooth',
-	'Sqlite',
-	'IBeacon',
-	'Log',
-	'File',
-	'XMLHttpRequest',
-	'Zip',
-	'Orientation',
-	'Audio',
-	'Canvas'
-])
-
-export function iosModuleName(key) {
-	return Object.hasOwn(iosMapping, key)
-		? iosMapping[key]
-		: iosSupported.has(key)
-			? key
-			: undefined
-}
+import { iosModuleName, iosModulePlan } from './ios/modules.mjs'
+import { androidModuleNames, androidModulePlan } from './android-uniapp/modules.mjs'
 
 function artifacts(dir, platform, libraries, sources = []) {
 	const android = platform === 'android'
@@ -253,8 +210,19 @@ export function inspectUniAppPlugins(
 			}
 		}
 	}
+	let modulePlan
+	try {
+		modulePlan =
+			platform === 'ios'
+				? iosModulePlan(project, plus, modules, nativeUniModules)
+				: androidModulePlan(project, plus, nativePlugins, nativeUniModules)
+	} catch (error) {
+		moduleIssues.push(error.message)
+		issues.push(error.message)
+	}
 	return {
 		modules,
+		modulePlan,
 		moduleIssues,
 		nativeUniModules,
 		nativePlugins,

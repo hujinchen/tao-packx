@@ -1,4 +1,5 @@
 import test from 'node:test'
+import plist from 'plist'
 import assert from 'node:assert/strict'
 import { spawnSync } from 'node:child_process'
 import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
@@ -230,4 +231,68 @@ test('导入校验 ID 和注册，副本按项目、AppID、平台及工作目�
 	assert.equal(previewUniAppPlugins(project, { ...options, workspace: project }).blocked, 1)
 	const source = { 'appid': 'another', 'app-plus': { nativePlugins: { [id]: {} } } }
 	assert.equal(previewUniAppPlugins(project, { ...options, source }).blocked, 1)
+})
+
+test('普通项目按平台预检服务和参数，支持项目 Info.plist，配置错误不可跳过', (t) => {
+	const project = fixture(t)
+	const sdkConfigs = {
+		geolocation: { amap: { __platform__: ['android'] } },
+		payment: { weixin: { appid: 'wx' } }
+	}
+	const source = {
+		'app-plus': {
+			modules: { Geolocation: {}, Payment: {}, OAuth: {} },
+			distribute: { sdkConfigs }
+		}
+	}
+	const report = (platform) => previewUniAppPlugins(project, { source, platform }).moduleIssues
+	assert.match(report('android')[0], /定位服务 amap/)
+	assert.match(report('ios')[0], /UniversalLinks/)
+	writeFileSync(
+		join(project, 'Info.plist'),
+		plist.build({ weixin: { appid: 'wx', UniversalLinks: 'https://example.test/' } })
+	)
+	assert.deepEqual(report('ios'), [])
+	delete sdkConfigs.geolocation.amap
+	sdkConfigs.payment.weixin.appid = ' '
+	assert.match(report('android')[0], /appid/)
+	sdkConfigs.payment.weixin.appid = 'wx'
+	sdkConfigs.oauth = { weixin: { appid: 'other' } }
+	for (const platform of ['android', 'ios']) {
+		const inspection = inspectUniAppPlugins(project, { source, platform })
+		assert.throws(() => pluginsForBuild(inspection, true), /一致/)
+	}
+	sdkConfigs.oauth = { univerify: {} }
+	assert.match(report('android')[0], /GY_APP_ID/)
+	assert.match(report('ios')[0], /一键登录/)
+})
+
+test('普通 Android 在预检时检查 SDK、离线插件依赖和 ABI', (t) => {
+	const project = fixture(t)
+	const android = { minSdkVersion: 0, targetSdkVersion: 34 }
+	const id = 'select'
+	const source = { 'app-plus': { distribute: { android }, nativePlugins: { [id]: {} } } }
+	const dir = join(project, 'nativeplugins', id)
+	mkdirSync(join(dir, 'android'), { recursive: true })
+	writeFileSync(join(dir, 'android/select.jar'), '')
+	const plugin = { plugins: [{ name: id, type: 'module', class: 'Select' }] }
+	const report = () => {
+		writeFileSync(
+			join(dir, 'package.json'),
+			JSON.stringify({ id, _dp_nativeplugin: { android: plugin } })
+		)
+		return previewUniAppPlugins(project, { source, platform: 'android' }).moduleIssues
+	}
+	assert.match(report()[0], /minSdkVersion/)
+	android.minSdkVersion = '23'
+	plugin.minSdkVersion = 35
+	assert.match(report()[0], /select.*targetSdkVersion/)
+	plugin.minSdkVersion = 26
+	plugin.abis = ['x86']
+	assert.match(report()[0], /select.*ABI/)
+	plugin.abis = ['arm64-v8a']
+	plugin.dependencies = ['bad dependency']
+	assert.match(report()[0], /select.*Maven/)
+	plugin.dependencies = ['example:lib:1.0']
+	assert.deepEqual(report(), [])
 })

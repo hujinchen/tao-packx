@@ -107,17 +107,15 @@ $('resetIcon').onclick = () => {
 	savePreferences()
 }
 
-function showCertificate(
-	cert,
-	message = cert === null ? '首次构建后可查看测试证书指纹。' : '',
-	warning = false
-) {
+function showCertificate(cert, message = '', warning = false) {
 	certificateRequest = undefined
 	certificate = cert
 	$('certificateHint').hidden = !message
 	$('certificateHint').textContent = message
 	$('certificateHint').classList.toggle('warning', warning)
+	$('generateTest').hidden = cert !== null || !!message || $('sign').checked
 	$('certificateDetails').hidden = !cert
+	$('copySha1').textContent = '复制 SHA1'
 	if (cert) {
 		const expires = new Date(cert.validTo)
 		const expired = expires < Date.now()
@@ -129,7 +127,12 @@ function showCertificate(
 		$('fingerprints').textContent = `SHA1  ${cert.sha1}\nSHA256  ${cert.sha256}`
 	}
 }
-async function updateCertificate() {
+$('generateTest').onclick = () => updateCertificate(true)
+$('copySha1').onclick = async () => {
+	await navigator.clipboard.writeText(certificate.sha1)
+	$('copySha1').textContent = '已复制 SHA1'
+}
+async function updateCertificate(create = false) {
 	if (!projectData || $('platform').value !== 'android') return showCertificate()
 	const signing = $('sign').checked && {
 		store: $('store').value.trim(),
@@ -138,13 +141,14 @@ async function updateCertificate() {
 	}
 	if (signing && (!signing.store || !signing.alias || !signing.storePassword))
 		return showCertificate(null, '填好签名文件、别名和证书库密码后自动读取证书。')
-	showCertificate(null, '正在读取证书…')
-	const request = api.androidCertificate(home, signing)
+	showCertificate(null, create ? '正在生成测试签名…' : '正在读取证书…')
+	const request = api.androidCertificate(home, signing, create)
 	certificateRequest = request
 	try {
 		const cert = await request
 		if (request !== certificateRequest) return
 		showCertificate(cert)
+		if (create) $('certificateDetails').open = true
 	} catch (error) {
 		if (request === certificateRequest)
 			showCertificate(null, error.message.replace(/^.*?Error: /, ''), true)
@@ -362,7 +366,7 @@ function updateSigning() {
 	$('signHint').hidden = projectData?.projectType !== 'uni-app'
 	$('signHint').textContent = own
 		? '请使用申请 AppKey 时登记的证书，可展开「证书指纹」核对 SHA1。'
-		: '测试签名也要匹配 AppKey。若登记的是自有证书，请切换到「自有签名」，否则应用启动时会报错。'
+		: '测试签名也要匹配 AppKey。首次申请可先安装工具链，生成测试签名并复制 SHA1。若已绑定自有证书，请切换到「自有签名」。'
 }
 function log(text) {
 	const chunk = text.replace(/\x1b\[[0-9;]*m/g, '').replaceAll('\r\n', '\n')
@@ -593,8 +597,9 @@ async function check() {
 	updateStart()
 	$('start').type = ready && !state.blocked ? 'submit' : 'button'
 	showBuilder(state)
-	$('preflight').disabled = running || !projectData
-	$('start').disabled = running
+	$('start').disabled = running || !!projectData?.vaporIssue
+	$('preflight').disabled = $('start').disabled || !projectData
+	if (projectData?.vaporIssue) return projectData.vaporIssue
 	if (state.blocked) return report.error || '插件预检未通过，请在「管理插件」中处理后再打包。'
 	if (ready && state.allowMissing) return '风险打包已启用，缺失插件不会接入此 APK/IPA。'
 	if (ready && state.vaporReady === false)
@@ -660,7 +665,10 @@ async function readProject() {
 	$('projectType').textContent = data
 		? data.projectType === 'uni-app'
 			? '项目类型：普通 uni-app（使用 HBuilderX + DCloud 离线 SDK）'
-			: '项目类型：uni-app x Vapor（使用 HBuilder V 或 HBuilderX）'
+			: data.vapor
+				? '项目类型：uni-app x Vapor（使用 HBuilder V 或 HBuilderX）'
+				: '项目类型：uni-app x · ' +
+					(data.vaporIssue || '仅支持 Vapor 字节码，导出后确认编译模式。')
 		: ''
 	updatePlatform()
 	$('project').setCustomValidity(
@@ -698,7 +706,8 @@ for (const picker of document.querySelectorAll('.picker')) {
 	button.innerHTML = '<svg aria-hidden="true"><use href="#folder"/></svg>'
 	button.onclick = async () => {
 		const selected = await api.pick(field.id, field.value)
-		if (!selected || (selected === field.value && field.id !== 'profile')) return
+		if (!selected || (selected === field.value && !['project', 'profile'].includes(field.id)))
+			return
 		field.value = selected
 		field.dispatchEvent(
 			new Event(field.id === 'profile' ? 'input' : 'change', { bubbles: true })

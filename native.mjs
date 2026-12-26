@@ -103,9 +103,79 @@ export function manifestPermissions(main) {
 	return permissions
 }
 
-export function prepareNative(project, resources, manifest, dir, debugBase = false) {
+function apiLevel(value, field) {
+	if (typeof value === 'string' && /^\d+$/.test(value)) value = Number(value)
+	if (!Number.isInteger(value) || value < 1 || value > 36)
+		throw new Error(field + ' 必须是 1 到 36 的整数')
+	return value
+}
+
+export function androidSettings(config = {}) {
+	const plan = {
+		targetSdk: apiLevel(config.targetSdkVersion ?? 36, 'manifest.json targetSdkVersion'),
+		minSdk: 23,
+		abis: config.abiFilters?.length ? config.abiFilters : ['arm64-v8a', 'armeabi-v7a']
+	}
+	applyMinSdk(plan, config.minSdkVersion, 'manifest.json')
+	return plan
+}
+
+export function applyMinSdk(plan, value, id) {
+	if (value != null) plan.minSdk = Math.max(plan.minSdk, apiLevel(value, id + ' minSdkVersion'))
+	if (plan.minSdk > plan.targetSdk)
+		throw new Error(
+			id + ' 要求的 minSdkVersion ' + plan.minSdk + ' 超过 targetSdkVersion ' + plan.targetSdk
+		)
+}
+
+export function vaporAndroidPlan(
+	project,
+	source,
+	config = source['app-android']?.distribute ?? {}
+) {
+	const settings = { ...source.app?.distribute?.android, ...source['app-android']?.distribute }
+	const plan = {
+		...androidSettings({
+			...config,
+			minSdkVersion: settings.minSdkVersion ?? config.minSdkVersion,
+			targetSdkVersion: settings.targetSdkVersion ?? config.targetSdkVersion
+		}),
+		...resolveModules(config.modules),
+		repositories: []
+	}
+	const placeholders = readConfig(
+		join(project, 'nativeResources/android/manifestPlaceholders.json')
+	)
+	plan.placeholders = { ...placeholders, ...plan.placeholders }
+	const push = config.modules?.['uni-push']
+	if (push) {
+		const id =
+			push.appid ||
+			placeholders.PUSH_APPID ||
+			placeholders.GETUI_APPID ||
+			placeholders.GETUI_APP_ID
+		if (!id?.trim())
+			throw new Error(
+				'uni-push 缺少个推 AppID，请在 nativeResources/android/manifestPlaceholders.json 设置 PUSH_APPID'
+			)
+		if (Object.keys(push).some((key) => key !== 'appid'))
+			throw new Error('uni-push 仅适配国内个推基础通道，暂不支持厂商或 FCM 配置')
+		Object.assign(plan.placeholders, {
+			GETUI_APPID: id,
+			GETUI_APP_ID: id,
+			PUSH_APPID: id,
+			dcloud_unipush_auto_notification:
+				placeholders.dcloud_unipush_auto_notification ?? 'false'
+		})
+		plan.repositories.push('https://mvn.getui.com/nexus/content/repositories/releases')
+		plan.maven.push('com.getui:gtc-dcloud:3.2.16.7')
+	}
+	return plan
+}
+
+export function prepareNative(project, resources, manifest, dir, debugBase = false, source) {
 	const config = manifest['app-android'].distribute
-	const plan = resolveModules(config.modules)
+	const plan = vaporAndroidPlan(project, source ?? manifest, config)
 	if (debugBase) {
 		plan.metadata.DCLOUD_DEBUG = 'true'
 		plan.sdkFiles.push('debug-server-release.aar')
@@ -116,21 +186,12 @@ export function prepareNative(project, resources, manifest, dir, debugBase = fal
 	}
 	const root = join(dirname(resources), 'uni_modules')
 	const plugins = []
-	const repositories = new Set()
+	const repositories = new Set(plan.repositories)
 	const libraries = new Map()
 	const soFiles = new Set()
 	const components = []
 	const jniDirs = new Set()
-	const abis = config.abiFilters?.length ? config.abiFilters : ['arm64-v8a', 'armeabi-v7a']
-	let selected = [...abis]
-	let minSdk = 23
-	function sdk(value, id) {
-		if (value == null) return
-		if (!Number.isInteger(+value) || +value < 1 || +value > 36)
-			throw new Error(id + ' minSdkVersion 无效或超过 36')
-		minSdk = Math.max(minSdk, +value)
-	}
-	sdk(config.minSdkVersion, 'manifest.json')
+	let selected = plan.abis
 	function restrict(supported, id) {
 		if (!supported?.length) return
 		selected = selected.filter((abi) => supported.includes(abi))
@@ -200,31 +261,6 @@ export function prepareNative(project, resources, manifest, dir, debugBase = fal
 		return namespace
 	}
 	const nativeDir = join(project, 'nativeResources/android')
-	const placeholders = readConfig(join(nativeDir, 'manifestPlaceholders.json'))
-	plan.placeholders = { ...placeholders, ...plan.placeholders }
-	const push = config.modules?.['uni-push']
-	if (push) {
-		const id =
-			push.appid ||
-			placeholders.PUSH_APPID ||
-			placeholders.GETUI_APPID ||
-			placeholders.GETUI_APP_ID
-		if (!id)
-			throw new Error(
-				'uni-push 缺少个推 AppID，请在 nativeResources/android/manifestPlaceholders.json 设置 PUSH_APPID'
-			)
-		if (Object.keys(push).some((key) => key !== 'appid'))
-			throw new Error('uni-push 仅适配国内个推基础通道，暂不支持厂商或 FCM 配置')
-		Object.assign(plan.placeholders, {
-			GETUI_APPID: id,
-			GETUI_APP_ID: id,
-			PUSH_APPID: id,
-			dcloud_unipush_auto_notification:
-				placeholders.dcloud_unipush_auto_notification ?? 'false'
-		})
-		repositories.add('https://mvn.getui.com/nexus/content/repositories/releases')
-		plan.maven.push('com.getui:gtc-dcloud:3.2.16.7')
-	}
 	localFiles(nativeDir, 'nativeResources/android')
 	const overlay = join(project, 'AndroidManifest.xml')
 	if (existsSync(overlay)) {
@@ -261,7 +297,7 @@ export function prepareNative(project, resources, manifest, dir, debugBase = fal
 				throw new Error(id + ' 仅支持 HTTPS Maven 仓库 ' + repo)
 			repositories.add(url)
 		}
-		sdk(data.minSdkVersion, id)
+		applyMinSdk(plan, data.minSdkVersion, id)
 		restrict(data.abis, id)
 		localFiles(folder, id)
 		permissions(data.permissions)
@@ -335,7 +371,6 @@ export function prepareNative(project, resources, manifest, dir, debugBase = fal
 	writeFileSync(join(dir, 'AndroidManifest.xml'), serializer.serializeToString(main))
 	plan.hooks = [...new Set(plan.hooks)]
 	Object.assign(plan, {
-		minSdk,
 		abis: selected,
 		plugins,
 		components,

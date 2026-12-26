@@ -157,9 +157,9 @@ ipcMain.handle('profile-bundle', async (_, path) => {
 	return profileBundle(await readIosProfile(path))
 })
 
-ipcMain.handle('android-certificate', async (_, home, signing) => {
+ipcMain.handle('android-certificate', async (_, home, signing, create) => {
 	if (!isAbsolute(home)) throw new Error('请选择工作目录')
-	return (await platform).androidCertificate(join(home, '.local'), signing)
+	return (await platform).androidCertificate(join(home, '.local'), signing, create)
 })
 
 ipcMain.handle('icon-url', (_, dir, icon) => pathToFileURL(resolve(dir, icon)).href)

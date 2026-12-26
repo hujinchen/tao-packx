@@ -529,6 +529,13 @@ input[type='checkbox'] {
 #signDetails > .online {
 	margin: 7px 0 0 auto;
 }
+#generateTest,
+#copySha1 {
+	color: var(--link);
+	font-size: 13px;
+	margin-top: 7px;
+	padding: 3px 6px;
+}
 #fingerprints {
 	margin-top: 6px;
 	white-space: pre-line;

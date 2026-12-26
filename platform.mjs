@@ -40,18 +40,43 @@ export function probeDirectory(dir) {
 
 const exec = promisify(execFile)
 
-export async function androidCertificate(local, signing) {
+export async function androidCertificate(local, signing, create = false) {
 	const { store, alias, storePassword } = signing || {
 		store: join(local, 'android-user/debug.keystore'),
 		alias: 'androiddebugkey',
 		storePassword: 'android'
 	}
-	if (!existsSync(store)) {
-		if (!signing) return null
-		throw new Error('签名文件不存在，请重新选择。')
-	}
+	const missing = !existsSync(store)
+	if (missing && signing) throw new Error('签名文件不存在，请重新选择。')
+	if (missing && !create) return null
 	const { keytool } = toolchain(local)
 	if (!existsSync(keytool)) throw new Error('请先在环境设置中安装 Android 工具链。')
+	if (missing) {
+		mkdirSync(join(local, 'android-user'), { recursive: true })
+		await exec(
+			keytool,
+			[
+				'-genkeypair',
+				'-keystore',
+				store,
+				'-alias',
+				alias,
+				'-storepass',
+				storePassword,
+				'-keypass',
+				storePassword,
+				'-keyalg',
+				'RSA',
+				'-keysize',
+				'2048',
+				'-validity',
+				'10950',
+				'-dname',
+				'CN=Android Debug,O=Android,C=US'
+			],
+			{ windowsHide: true }
+		)
+	}
 	const { stdout } = await exec(
 		keytool,
 		[

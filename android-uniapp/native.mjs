@@ -13,7 +13,7 @@ import { DOMParser, XMLSerializer } from '@xmldom/xmldom'
 import AdmZip from 'adm-zip'
 import { inspectUniAppPlugins, pluginsForBuild } from '../uniapp-plugins.mjs'
 import { projectManifest } from '../project.mjs'
-import { readConfig, files, coordinate, manifestPermissions } from '../native.mjs'
+import { files, manifestPermissions } from '../native.mjs'
 import { androidModules } from './modules.mjs'
 
 const android = 'http://schemas.android.com/apk/res/android'
@@ -48,12 +48,12 @@ export function prepareUniAndroid({
 	const {
 		nativePlugins: plugins,
 		nativeUniModules: uts,
-		skipped
+		skipped,
+		modulePlan
 	} = pluginsForBuild(inspection, allowMissingPlugins)
 	const plus = source['app-plus'] ?? {}
 	const config = plus.distribute?.android ?? {}
 	const nativeDir = join(project, 'nativeResources/android')
-	const placeholdersPath = join(nativeDir, 'manifestPlaceholders.json')
 	rmSync(dir, { recursive: true, force: true })
 	const data = join(dir, 'assets/data')
 	cpSync(join(sdk, 'SDK/assets/data'), data, { recursive: true })
@@ -87,15 +87,13 @@ export function prepareUniAndroid({
 		permissions(['android.permission.INTERNET', 'android.permission.ACCESS_NETWORK_STATE'])
 	const plan = {
 		debugBase,
-		minSdk: Math.max(23, Number(config.minSdkVersion ?? 23)),
-		targetSdk: Number(config.targetSdkVersion ?? 36),
-		abis: config.abiFilters?.length ? config.abiFilters : ['arm64-v8a', 'armeabi-v7a'],
+		...modulePlan.settings,
 		plugins: plugins.map(({ id }) => ({ id })),
 		uts: [],
-		maven: [],
+		maven: [...modulePlan.maven],
 		hooks: [],
 		components: [],
-		placeholders: readConfig(placeholdersPath),
+		placeholders: { ...modulePlan.placeholders },
 		resourceDirs: [nativeDir],
 		jniDirs: [],
 		soFiles: []
@@ -103,7 +101,8 @@ export function prepareUniAndroid({
 	const libs = androidModules({
 		sdk,
 		dir,
-		placeholdersPath,
+		services: modulePlan.services,
+		wxid: modulePlan.wxid,
 		packageName,
 		plus,
 		properties,
@@ -141,17 +140,11 @@ export function prepareUniAndroid({
 		}
 	}
 	libs.push(...files(nativeDir).filter((p) => /\.(so|aar|jar)$/i.test(p)))
-	function dependencies(id, cfg, libraries) {
-		plan.minSdk = Math.max(plan.minSdk, Number(cfg.minSdkVersion ?? 1))
-		if (cfg.abis?.length) plan.abis = plan.abis.filter((a) => cfg.abis.includes(a))
-		permissions(cfg.permissions)
-		for (const dep of cfg.dependencies ?? []) plan.maven.push(coordinate(dep, id))
-		libs.push(...libraries)
-	}
 	const registrations = []
-	for (const { id, bundle, config: params } of plugins) {
+	for (const { bundle, config: params } of plugins) {
 		const { platformDir, config: cfg, libraries } = bundle
-		dependencies(id, cfg, libraries)
+		permissions(cfg.permissions)
+		libs.push(...libraries)
 		plan.resourceDirs.push(platformDir)
 		mergeManifest(join(platformDir, 'AndroidManifest.xml'))
 		for (const [key, spec] of Object.entries(cfg.parameters ?? {})) {
@@ -172,7 +165,8 @@ export function prepareUniAndroid({
 		JSON.stringify({ nativePlugins: registrations })
 	)
 	for (const { name: id, platformDir: folder, config: cfg, libraries, sources } of uts) {
-		dependencies(id, cfg, libraries)
+		permissions(cfg.permissions)
+		libs.push(...libraries)
 		if (cfg.hooksClass) plan.hooks.push(...[cfg.hooksClass].flat())
 		plan.components.push(...(cfg.components ?? []))
 		const dest = join(dir, 'uts-' + id)

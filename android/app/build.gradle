@@ -27,7 +27,7 @@ android {
     defaultConfig {
         applicationId packageName
         minSdk plan.minSdk
-        targetSdk 36
+        targetSdk plan.targetSdk
         versionCode manifest.version.code as int
         versionName manifest.version.name
         manifestPlaceholders = [appId: manifest.id, appName: manifest.name]

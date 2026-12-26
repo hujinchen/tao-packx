@@ -21,12 +21,14 @@ node packx.mjs "D:\App\我的项目" --online
 
 ### 普通 uni-app
 
-使用 HBuilderX 和[对应版本的传统离线 SDK](desktop.md#项目类型和环境依赖)。选择包含 `SDK/libs` 的目录。普通 uni-app 请预先在当前终端设置 `TAO_PACKX_APPKEY` 环境变量。也可用 `--appkey` 传入，但明文可能留在命令历史中。命令行不会记住 AppKey。
+使用 HBuilderX 和[对应版本的传统离线 SDK](desktop.md#项目类型和环境依赖)。选择包含 `SDK/libs` 的目录。普通 uni-app 实际打包前请在当前终端设置 `TAO_PACKX_APPKEY` 环境变量。也可用 `--appkey` 传入，但明文可能留在命令历史中。命令行不会记住 AppKey。
 
 ```powershell
 node setup.mjs --project-type uni-app --sdk "D:\DCloud\Android-SDK"
 node packx.mjs "D:\App\demo" --sdk "D:\DCloud\Android-SDK" --online
 ```
+
+首次申请 AppKey 时，可在安装工具链后运行 `node packx.mjs "D:\App\demo" --test-certificate`，无需先填 AppKey 或导出资源。若打包时自定义包名，此处也要加相同的 `--package`。命令会显示 AppID、包名、SHA1、SHA256 和证书有效期。已有测试签名会直接复用。
 
 请核对 AppID、包名和签名证书 SHA1 与 DCloud AppKey 的绑定关系。即使用测试签名也要匹配。需要第三方原生插件时，先[预检并导入离线包](plugins.md)。
 
@@ -39,17 +41,24 @@ node packx.mjs "D:\App\demo" --sdk "D:\DCloud\Android-SDK" --online
 
 [图标、目录和文件名](desktop.md#图标目录和文件名)
 
+## Android 版本设置
+
+两类项目都用 API 36 编译。`targetSdkVersion` 默认 36，不能高于 36 或低于项目与插件实际要求的最低版本。工具的最低版本从 API 23 起。打包后会核对 APK 内的目标版本。
+
+- 普通 uni-app 在 `app-plus.distribute.android` 下配置 `minSdkVersion` 和 `targetSdkVersion`。
+- Vapor 优先读取 `app-android.distribute`，未填写的版本项沿用 `app.distribute.android`。
+
 ## Vapor 原生模块
 
 支持网络、图片、音视频、相机、扫码、文件、WebView 等模块。第三方服务需要自行配置账号、包名和签名。下表中的字段位于 `app-android.distribute.modules` 下。
 
-| 服务           | 关键配置                                                                                                                      |
-| -------------- | ----------------------------------------------------------------------------------------------------------------------------- |
-| 定位和地图     | 系统定位用 `uni-location.system`。腾讯定位或地图填写 `uni-location.tencent.key` 或 `uni-map.tencent.key`                      |
-| 支付           | 支付宝用 `uni-payment.alipay`，微信支付填写 `uni-payment.wxpay.appid`                                                         |
-| 微信登录和分享 | 填写 `uni-oauth.weixin.appid`、`uni-share.weixin.appid`，同一应用的微信支付、登录和分享要用一致的 AppID                       |
-| 国内基础推送   | 填写 `uni-push.appid`，也可在 `nativeResources/android/manifestPlaceholders.json` 中配置 `PUSH_APPID`。暂不支持厂商推送和 FCM |
+| 服务           | 关键配置                                                                                                                                     |
+| -------------- | -------------------------------------------------------------------------------------------------------------------------------------------- |
+| 定位和地图     | 系统定位用 `uni-location.system`。腾讯定位可用 `uni-location.tencent.key` 或 `uni-getLocation.tencent.key`，腾讯地图用 `uni-map.tencent.key` |
+| 支付           | 支付宝用 `uni-payment.alipay`，微信支付填写 `uni-payment.wxpay.appid`                                                                        |
+| 微信登录和分享 | 填写 `uni-oauth.weixin.appid`、`uni-share.weixin.appid`，同一应用的微信支付、登录和分享要用一致的 AppID                                      |
+| 国内基础推送   | 填写 `uni-push.appid`，也可在 `nativeResources/android/manifestPlaceholders.json` 中配置 `PUSH_APPID`。暂不支持厂商推送和 FCM                |
 
 项目原生资源放在 `nativeResources/android/`，项目清单放在根目录的 `AndroidManifest.xml`。工具会接入插件源码、本地库和 Maven 依赖。复杂 Gradle 脚本、私有仓库认证、广告、一键登录和实人认证暂未适配。
 
-如果插件限制了设备架构（ABI），打包时只保留项目和各原生库共同支持的架构。没有共同架构会停止打包。最低系统版本从 API 23 起，项目或插件要求更高时取最高值。两项都能在日志的 `Android minSdk` 和 `ABI` 处查看。
+如果插件限制了设备架构（ABI），打包时只保留项目和各原生库共同支持的架构。没有共同架构会停止打包。日志中可查看实际的 `minSdk`、`targetSdk` 和 `ABI`。

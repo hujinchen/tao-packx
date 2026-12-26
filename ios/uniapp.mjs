@@ -12,11 +12,9 @@ import { basename, dirname, join, relative, resolve, sep } from 'node:path'
 import { pathToFileURL } from 'node:url'
 import { DOMParser, XMLSerializer } from '@xmldom/xmldom'
 import plist from 'plist'
-import { run } from '../platform.mjs'
-import { inspectUniAppPlugins, pluginsForBuild, iosModuleName } from '../uniapp-plugins.mjs'
+import { readPlist } from './modules.mjs'
+import { inspectUniAppPlugins, pluginsForBuild } from '../uniapp-plugins.mjs'
 import { archiveIos, mergePlist, writeAppIcons } from '../ios.mjs'
-
-const capture = { stdio: 'pipe' }
 
 function files(dir, name) {
 	return readdirSync(dir, { recursive: true, withFileTypes: true })
@@ -47,94 +45,6 @@ function controlXml(path, appid, write, debugBase) {
 		)
 	)
 		throw new Error('IPA 的 control.xml 调试配置与打包类型不符')
-}
-
-function readPlist(file) {
-	if (!file || !existsSync(file)) return {}
-	const data = readFileSync(file)
-	return plist.parse(
-		data.toString('ascii', 0, 6) === 'bplist'
-			? run('plutil', ['-convert', 'xml1', '-o', '-', file], capture)
-			: data.toString('utf8')
-	)
-}
-
-// HBuilderX 5.13 起由 SDK 的本地 Pod 管理模块依赖和 feature.plist。
-function modulePlan(plus, inspection, info) {
-	const names = new Set([
-		'Core',
-		'File',
-		'XMLHttpRequest',
-		'Zip',
-		'Orientation',
-		'Audio',
-		'Canvas'
-	])
-	for (const key of inspection.modules) {
-		const name = iosModuleName(key)
-		if (!name) continue
-		names.add(name)
-	}
-	if (inspection.nativeUniModules.length || names.has('FacialRecognitionVerify')) names.add('UTS')
-	const sdk = plus.distribute?.sdkConfigs ?? {}
-	const values = {}
-	const ios = (config) => config && (!config.__platform__ || config.__platform__.includes('ios'))
-	const pay = names.has('Payment') && ios(sdk.payment?.weixin)
-	for (const [group, pod] of [
-		['payment', 'Payment'],
-		['share', 'Share'],
-		['oauth', 'Oauth'],
-		['geolocation', 'Geolocation']
-	]) {
-		if (!names.has(pod)) continue
-		for (const [service, cfg] of Object.entries(sdk[group] ?? {})) {
-			if (!ios(cfg)) continue
-			if (service === 'weixin' && group !== 'geolocation') {
-				const appid = cfg.appid || info.weixin?.appid
-				const links = cfg.UniversalLinks || info.weixin?.UniversalLinks
-				if (!appid || !links) throw new Error('iOS 微信服务需要 appid 和 UniversalLinks')
-				if (info.weixin?.appid && info.weixin.appid !== appid)
-					throw new Error('微信服务的 AppID 必须一致')
-				names.add(pod + '-Wechat' + (pay && group !== 'payment' ? '-PaySDK' : ''))
-				values[group + '_wechat'] = { appid, universal_links: links }
-				info.weixin = { appid, UniversalLinks: links }
-				mergePlist(info, {
-					CFBundleURLTypes: [{ CFBundleURLName: 'weixin', CFBundleURLSchemes: [appid] }],
-					LSApplicationQueriesSchemes: ['weixin', 'weixinULAPI', 'weixinURLParamsAPI']
-				})
-			} else if (service === 'alipay' && group === 'payment') {
-				const scheme =
-					cfg.scheme ||
-					(cfg.appid && 'alix' + cfg.appid) ||
-					info.CFBundleURLTypes?.find((item) => item.CFBundleURLName === 'alixpay')
-						?.CFBundleURLSchemes?.[0]
-				if (!scheme)
-					throw new Error(
-						'iOS 支付宝需要 payment.alipay.scheme 或 Info.plist 的 alixpay 回调 Scheme'
-					)
-				names.add('Payment-AliPay')
-				values.payment_alipay = { scheme }
-				mergePlist(info, {
-					CFBundleURLTypes: [
-						{ CFBundleURLName: 'alixpay', CFBundleURLSchemes: [scheme] }
-					],
-					LSApplicationQueriesSchemes: ['alipay', 'alipays']
-				})
-			} else if (service === 'univerify' && group === 'oauth') {
-				const appid = cfg.appid || info.DCloudConfig?.univerify?.appid
-				if (!appid)
-					throw new Error(
-						'iOS 一键登录需要 oauth.univerify.appid 或 Info.plist 的 DCloudConfig.univerify.appid'
-					)
-				names.add('Oauth-Univerify')
-				values.oauth_univerify = { appid }
-				mergePlist(info, { DCloudConfig: { univerify: { appid } } })
-			} else if (group !== 'geolocation' || service !== 'system') {
-				throw new Error('普通 uni-app iOS 尚未适配服务 ' + group + '.' + service)
-			}
-		}
-	}
-	return { names: [...names], values }
 }
 
 function addPlugin(plugin, hello, info, entitlements) {
@@ -201,7 +111,12 @@ export function prepareUniAppIos({
 	allowMissingPlugins = false,
 	debugBase = false,
 	icons,
-	inspection = inspectUniAppPlugins(project, { platform: 'ios', resources, workspace })
+	inspection = inspectUniAppPlugins(project, {
+		platform: 'ios',
+		resources,
+		workspace,
+		source: manifest
+	})
 }) {
 	if (!appKey?.trim()) throw new Error('普通 uni-app iOS 打包需要 DCloud AppKey')
 	if (!/^[A-Za-z0-9-]+(?:\.[A-Za-z0-9-]+)+$/.test(bundle))
@@ -276,8 +191,6 @@ export function prepareUniAppIos({
 	const info = readPlist(plistPath)
 	const entitlementFile = fileFor('CODE_SIGN_ENTITLEMENTS') || join(hello, 'PackX.entitlements')
 	const entitlements = readPlist(entitlementFile)
-	mergePlist(info, ios.privacyDescription ?? {})
-	mergePlist(info, ios.capabilities?.plists ?? {})
 	mergePlist(entitlements, ios.capabilities?.entitlements ?? {})
 	if (ios.urlschemewhitelist)
 		mergePlist(info, {
@@ -293,10 +206,10 @@ export function prepareUniAppIos({
 			]
 		})
 	for (const path of [project, join(project, 'nativeResources/ios')]) {
-		mergePlist(info, readPlist(join(path, 'Info.plist')))
 		mergePlist(entitlements, readPlist(join(path, 'UTS.entitlements')))
 	}
-	const { names, values } = modulePlan(plus, plugins, info)
+	const { names, values } = plugins.modulePlan
+	mergePlist(info, plugins.modulePlan.info)
 	const localPods = plugins.nativePlugins.map((plugin) =>
 		addPlugin(plugin, hello, info, entitlements)
 	)

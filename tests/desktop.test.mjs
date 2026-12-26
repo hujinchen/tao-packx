@@ -1,4 +1,5 @@
 import test from 'node:test'
+import { spawnSync } from 'node:child_process'
 import assert from 'node:assert/strict'
 import {
 	cpSync,
@@ -8,6 +9,7 @@ import {
 	readdirSync,
 	mkdirSync,
 	renameSync,
+	symlinkSync,
 	writeFileSync,
 	rmSync
 } from 'node:fs'
@@ -122,6 +124,7 @@ test('打包前检查不导出、不下载，清空日志不影响后续输出�
 	await page.fill('#project', temp)
 	await page.keyboard.press('Tab')
 	await page.waitForSelector('#preflight:enabled')
+	assert.match(await page.innerText('#projectType'), /uni-app x · 仅支持 Vapor/)
 	await page.fill('#output', cli)
 	await page.click('#preflight')
 	await page.waitForSelector('#status.failed')
@@ -539,6 +542,12 @@ test('普通项目可在配置 SDK 前管理插件，切换 Vapor 隐藏入口�
 	assert.equal(await page.isVisible('#pluginCheck'), false)
 	assert.equal(await page.inputValue('#appkey'), '')
 	assert.equal(await page.textContent('#ideLabel'), 'HBuilder V / HBuilderX')
+	writeFileSync(join(project, 'manifest.json'), '{"appid":"demo","uni-app-x":{"vapor":false}}')
+	await page.fill('#project', project)
+	await page.keyboard.press('Tab')
+	await page.waitForSelector('#projectType:has-text("启用 uni-app-x.vapor")')
+	assert.ok(await page.isDisabled('#start'))
+	assert.ok(await page.isDisabled('#preflight'))
 })
 
 test('应用图标跟随项目和平台，手动选择可以恢复为最新的 manifest 配置', async (t) => {
@@ -755,9 +764,40 @@ test('包名按 AppID 生成，固定描述文件锁定 Bundle ID，通配符允
 	assert.equal(await page.innerText('#packageSource'), '自动生成')
 })
 
+test('命令行可在没有 AppKey 时提前创建测试签名，再次执行复用原证书', (t) => {
+	const installed = toolchain(join(process.cwd(), '.local'))
+	const jdk = existsSync(installed.keytool) ? installed.javaHome : process.env.JAVA_HOME
+	if (!jdk) return t.skip('需要本地 JDK')
+	const project = mkdtempSync(join(tmpdir(), 'packx-test-key-'))
+	t.after(() => rmSync(project, { recursive: true, force: true }))
+	writeFileSync(join(project, 'manifest.json'), '{"appid":"demo","app-plus":{}}')
+	const local = join(project, '.local')
+	const { javaHome } = toolchain(local)
+	mkdirSync(dirname(javaHome), { recursive: true })
+	symlinkSync(jdk, javaHome, 'junction')
+	const store = join(local, 'android-user/debug.keystore')
+	let original
+	for (let i = 0; i < 2; i++) {
+		const result = spawnSync(process.execPath, ['packx.mjs', project, '--test-certificate'], {
+			env: {
+				...process.env,
+				TAO_PACKX_HOME: project,
+				TAO_PACKX_APPKEY: '',
+				HBUILDER_PATH: 'missing'
+			},
+			encoding: 'utf8'
+		})
+		assert.equal(result.status, 0, result.stderr)
+		assert.match(result.stdout, /AppID demo.*dev.taopackx.appdemo.*SHA1.*SHA256.*有效期/s)
+		if (!i) original = readFileSync(store)
+		else assert.deepEqual(readFileSync(store), original)
+	}
+	assert.ok(!existsSync(join(project, 'unpackage')))
+})
+
 test('安卓签名区预览证书指纹和有效期，更换签名时更新', async (t) => {
 	const temp = mkdtempSync(join(tmpdir(), 'packx-cert-'))
-	writeFileSync(join(temp, 'manifest.json'), '{"name":"demo","appid":"one","app-android":{}}')
+	writeFileSync(join(temp, 'manifest.json'), '{"name":"demo","appid":"one","app-plus":{}}')
 	const app = await _electron.launch({
 		args: ['.', '--user-data-dir=' + join(temp, 'profile')],
 		env: { ...process.env, HBUILDER_PATH: join(temp, 'missing'), TAO_PACKX_HOME: temp }
@@ -769,8 +809,10 @@ test('安卓签名区预览证书指纹和有效期，更换签名时更新', as
 	await app.evaluate(({ ipcMain }) => {
 		ipcMain.removeHandler('android-certificate')
 		const cert = { sha1: 'AB:CD', sha256: '12:34', validTo: '2032-05-01' }
-		ipcMain.handle('android-certificate', (_, home, signing) => {
-			if (!signing) return cert
+		let created = false
+		ipcMain.handle('android-certificate', (_, home, signing, create) => {
+			if (create) created = true
+			if (!signing) return created ? cert : null
 			if (signing.storePassword !== 'local-test') throw new Error('请核对证书库密码')
 			return { ...cert, sha256: '56:78' }
 		})
@@ -780,7 +822,17 @@ test('安卓签名区预览证书指纹和有效期，更换签名时更新', as
 	await page.waitForSelector('#health.missing')
 	await page.fill('#project', temp)
 	await page.keyboard.press('Tab')
-	await page.waitForSelector('#certificateDetails:has-text("12:34")')
+	await page.click('#generateTest')
+	await page.waitForSelector('#certificateDetails[open]:has-text("12:34")')
+	assert.equal(await page.isVisible('#generateTest'), false)
+	assert.equal(await page.inputValue('#appkey'), '')
+	await page.evaluate(() => {
+		navigator.clipboard.writeText = async (text) => {
+			window.copied = text
+		}
+	})
+	await page.click('#copySha1')
+	assert.equal(await page.evaluate(() => window.copied), 'AB:CD')
 	await page.check('#sign')
 	assert.equal(await page.isVisible('#certificateDetails'), false)
 	await page.fill('#store', 'demo.jks')
