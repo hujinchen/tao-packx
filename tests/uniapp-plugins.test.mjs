@@ -4,6 +4,7 @@ import { spawnSync } from 'node:child_process'
 import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
+import { stripVTControlCharacters } from 'node:util'
 import {
 	importUniAppPlugin,
 	inspectUniAppPlugins,
@@ -152,7 +153,7 @@ test('命令行预检会报告不支持的官方模块，使用相对工作目�
 	})
 	assert.equal(result.status, 1)
 	assert.match(result.stderr, /模块兼容性.*Android.*Push/)
-	assert.match(result.stdout, /阻断 1 项/)
+	assert.match(stripVTControlCharacters(result.stdout), /阻断 1 项/)
 })
 
 test('模块兼容性按平台预检，风险打包不能跳过未适配的官方模块', (t) => {

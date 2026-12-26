@@ -1,14 +1,17 @@
 import { createHash } from 'node:crypto'
-import { execFileSync } from 'node:child_process'
+import { spawn } from 'node:child_process'
+import { once } from 'node:events'
 import {
 	createReadStream,
 	existsSync,
 	mkdirSync,
 	readFileSync,
 	readdirSync,
+	statSync,
 	writeFileSync
 } from 'node:fs'
-import { join } from 'node:path'
+import { basename, join } from 'node:path'
+import { createInterface } from 'node:readline'
 import { runtimeVersion } from './project.mjs'
 import { extractArchive } from './platform.mjs'
 
@@ -94,27 +97,81 @@ export async function digest(file) {
 	return hash.digest('hex')
 }
 
-export function download(url, zip) {
-	execFileSync(
+async function runCurl(url, zip, mirror) {
+	const name = basename(zip)
+	const previous = statSync(zip, { throwIfNoEntry: false })?.mtimeMs
+	const child = spawn(
 		'curl',
 		[
 			'-fsSL',
+			...(process.send ? ['--dump-header', '-'] : []),
 			'--proto',
 			'=https',
 			'--retry',
-			'2',
+			mirror ? '0' : '2',
 			'--connect-timeout',
-			'20',
+			mirror ? '6' : '20',
 			'--speed-limit',
-			'1024',
+			mirror ? '65536' : '1024',
 			'--speed-time',
-			'40',
+			mirror ? '15' : '40',
 			'-o',
 			zip,
 			url
 		],
-		{ stdio: 'inherit', windowsHide: true }
+		{ stdio: ['ignore', 'pipe', 'inherit'], windowsHide: true }
 	)
+	if (process.send) {
+		let total = 0
+		let success = false
+		// curl 会依次输出各次响应头，不能把重定向页的大小当作文件大小。
+		createInterface({ input: child.stdout }).on('line', (line) => {
+			if (line.startsWith('HTTP/')) {
+				success = /^HTTP\/\S+ 2\d\d\b/.test(line)
+				total = 0
+			}
+			const length = /^content-length:\s*(\d+)/i.exec(line)
+			if (success && length) total = Number(length[1])
+		})
+		process.send({ download: { name, received: 0, total } })
+		const timer = setInterval(() => {
+			const file = statSync(zip, { throwIfNoEntry: false })
+			const received = file && file.mtimeMs !== previous ? file.size : 0
+			process.send({ download: { name, received, total } })
+		}, 300)
+		// 桌面主进程退出时，停止本次下载，避免重启后两个 curl 同时写入缓存。
+		const stop = () => {
+			clearInterval(timer)
+			child.kill()
+		}
+		process.once('disconnect', stop)
+		child.once('close', () => {
+			process.off('disconnect', stop)
+			clearInterval(timer)
+			if (process.connected) process.send({ download: null })
+		})
+	}
+	const [code] = await once(child, 'close')
+	if (code === null) throw new Error(name + ' 下载已中断')
+	if (code === 23) throw new Error(name + ' 写入失败，请检查磁盘空间和目录权限')
+	return code
+}
+
+export async function download(sources, zip, expected) {
+	const name = basename(zip)
+	const urls = Array.isArray(sources) ? sources : [sources]
+	for (const url of urls) {
+		const mirror = url !== urls.at(-1)
+		console.log('下载', name, new URL(url).hostname)
+		const code = await runCurl(url, zip, mirror)
+		if (code === 0) {
+			const actual = await digest(zip)
+			if (!expected || actual === expected) return actual
+		}
+		const reason = code ? '下载失败，curl 退出码 ' + code : 'SHA-256 校验失败'
+		if (!mirror) throw new Error(name + ' ' + reason + '，已停止解压')
+		console.warn(reason + '，切换下载源')
+	}
 }
 
 export async function ensureVaporSdk(local, target, version) {
@@ -165,11 +222,7 @@ export async function ensureVaporSdk(local, target, version) {
 	)
 		zip = legacy
 	if (zip !== legacy && (!existsSync(zip) || !expected || (await digest(zip)) !== expected)) {
-		console.log('下载 Vapor SDK', version, name)
-		download(base + paths[target] + name, zip)
-		const actual = await digest(zip)
-		if (expected && actual !== expected) throw new Error(name + ' SHA-256 校验失败，已停止解压')
-		if (!expected) expected = actual
+		expected = await download(base + paths[target] + name, zip, expected)
 	}
 	console.log('安装 Vapor SDK', target, version)
 	const ios = target === 'ios'

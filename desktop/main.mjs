@@ -406,7 +406,7 @@ ipcMain.handle('run', async (_, action, config) => {
 				if (child.connected) child.send({ allowMissingPlugins: !canceled })
 			}
 			if (data.step) win.webContents.send('progress', { step: data.step })
-			if ('certificate' in data) win.webContents.send('progress', data)
+			if ('certificate' in data || 'download' in data) win.webContents.send('progress', data)
 			if (data.buildDir) buildDir = data.buildDir
 			if (data.file) {
 				resultFile = data.file

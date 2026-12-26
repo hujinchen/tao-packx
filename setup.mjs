@@ -46,6 +46,7 @@ if (values.platform === 'ios') {
 	const archive = 'microsoft-jdk-21.0.13.1-1-macos-' + cpu + '.tar.gz'
 	const buildTools = mac ? 'build-tools_r36_macosx.zip' : 'build-tools_r36_windows.zip'
 	const platformTools = 'platform-tools_r37.0.3-' + (mac ? 'darwin' : 'win') + '.zip'
+	const gradle = 'gradle-' + gradleVersion + '-bin.zip'
 	const google = 'https://dl.google.com/android/repository/'
 	const packages = [
 		mac
@@ -65,8 +66,12 @@ if (values.platform === 'ios') {
 					targets.jdk
 				],
 		[
-			'gradle-' + gradleVersion + '-bin.zip',
-			'https://services.gradle.org/distributions/gradle-' + gradleVersion + '-bin.zip',
+			gradle,
+			[
+				'https://repo.huaweicloud.com/gradle/' + gradle,
+				'https://mirrors.cloud.tencent.com/gradle/' + gradle,
+				'https://services.gradle.org/distributions/' + gradle
+			],
 			classic
 				? 'BD71102213493060956EC229D946BEEE57158DBD89D0E62B91BCA0FA2C5F3531'
 				: '72F44C9F8EBCB1AF43838F45EE5C4AA9C5444898B3468AB3F4AF7B6076C5BC3F',
@@ -96,15 +101,11 @@ if (values.platform === 'ios') {
 		]
 	]
 	mkdirSync(join(local, 'downloads'), { recursive: true })
-	for (const [name, url, expected, target, strip = 1] of packages) {
+	for (const [name, sources, expected, target, strip = 1] of packages) {
 		const zip = join(local, 'downloads', name)
+		const sha256 = expected.toLowerCase()
 		console.log('检查', name)
-		if (!existsSync(zip) || (await digest(zip)) !== expected.toLowerCase()) {
-			console.log('下载', name)
-			download(url, zip)
-			if ((await digest(zip)) !== expected.toLowerCase())
-				throw new Error(name + ' 校验不符，已停止解压。请核对官方版本和 SHA-256。')
-		}
+		if (!existsSync(zip) || (await digest(zip)) !== sha256) await download(sources, zip, sha256)
 		if (!target.ready) {
 			console.log('解压', name)
 			extractArchive(zip, target.dir, strip)

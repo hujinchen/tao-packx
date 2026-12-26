@@ -503,13 +503,35 @@ li.done:before {
 	color: #108258;
 	border-color: #b8efd9;
 }
-#status {
+#status,
+#download {
 	padding: 0 var(--pad);
 	height: clamp(42px, 6.8vh, 58px);
 	border-top: 1px solid var(--line);
 	font-size: 13px;
 	color: #606975;
 	flex-shrink: 0;
+}
+#download {
+	display: grid;
+	grid-template-columns: minmax(0, 1fr) auto;
+	align-content: center;
+	gap: 4px 12px;
+	font-variant-numeric: tabular-nums;
+}
+#download:not([hidden]) + #status {
+	display: none;
+}
+#downloadName {
+	white-space: nowrap;
+	overflow: hidden;
+	text-overflow: ellipsis;
+}
+#downloadProgress {
+	grid-column: 1 / -1;
+	width: 100%;
+	height: 5px;
+	accent-color: var(--accent);
 }
 #message {
 	margin-right: auto;
@@ -569,6 +591,10 @@ pre {
 	user-select: text;
 	scrollbar-width: thin;
 	scrollbar-color: #626876 transparent;
+}
+.right:has(#status.working) pre:empty::before {
+	content: '等待新日志…';
+	color: #a3aab4;
 }
 pre:after {
 	content: '';

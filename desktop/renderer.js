@@ -18,6 +18,11 @@ const secrets = {
 }
 const sdks = saved.sdks || {}
 const steps = [...document.querySelectorAll('li')]
+const logArea = $('log')
+const visibleLog = document.createTextNode('')
+logArea.append(visibleLog)
+const logLimit = 160000
+let taskOutput = ''
 let state,
 	running = false,
 	projectData
@@ -39,7 +44,7 @@ function updatePackageMode() {
 	steps[1].textContent = base ? '生成自定义调试基座' : ios ? '构建并签名 IPA' : '构建 Release APK'
 	$('reveal').hidden = $('openBuild').hidden = true
 	$('timer').textContent = '00:00'
-	$('log').textContent = ''
+	visibleLog.data = ''
 	steps.forEach((item) => (item.className = ''))
 	status('等待开始')
 	if (state) updateStart()
@@ -335,13 +340,15 @@ function updateSigning() {
 		: '测试签名也要匹配 AppKey。若登记的是自有证书，请切换到「自有签名」，否则应用启动时会报错。'
 }
 function log(text) {
-	const area = $('log')
-	area.textContent = (
-		area.textContent + text.replace(/\x1b\[[0-9;]*m/g, '').replaceAll('\r\n', '\n')
-	).slice(-160000)
-	area.scrollTop = area.scrollHeight
+	const chunk = text.replace(/\x1b\[[0-9;]*m/g, '').replaceAll('\r\n', '\n')
+	// 任务失败时仍需根据清屏前的输出给出提示。
+	if (running) taskOutput = (taskOutput + chunk).slice(-logLimit)
+	visibleLog.appendData(chunk)
+	if (visibleLog.length > logLimit) visibleLog.deleteData(0, visibleLog.length - logLimit)
+	logArea.scrollTop = logArea.scrollHeight
 }
 function status(message, type = '') {
+	$('download').hidden = true
 	$('message').textContent = message
 	$('status').className = type
 }
@@ -812,15 +819,32 @@ $('openBuild').onclick = () =>
 	api.openBuild().then((error) => {
 		if (error) log(error + '\n')
 	})
-$('clearLog').onclick = () => ($('log').textContent = '')
+$('clearLog').onclick = () => (visibleLog.data = '')
 $('copyLog').onclick = async () => {
-	await navigator.clipboard.writeText($('log').textContent)
+	await navigator.clipboard.writeText(visibleLog.data)
 	$('feedback').textContent = '已复制'
 	setTimeout(() => ($('feedback').textContent = ''), 1500)
 }
-api.onProgress(({ text, step, certificate: checked }) => {
+api.onProgress(({ text, step, download, certificate: checked }) => {
 	if (text) log(text)
 	if (checked !== undefined) showCertificate(checked)
+	if (download === null) $('download').hidden = true
+	if (download && !$('stop').disabled) {
+		const { name, received, total } = download
+		const bar = $('downloadProgress')
+		const mb = (bytes) => (bytes / 1024 / 1024).toFixed(1)
+		$('download').hidden = false
+		$('downloadName').textContent = $('downloadName').title = '正在下载 ' + name
+		if (total) {
+			bar.max = total
+			bar.value = received
+			$('downloadSize').textContent =
+				`${mb(received)} / ${mb(total)} MB · ${Math.floor(bar.position * 100)}%`
+		} else {
+			bar.removeAttribute('value')
+			$('downloadSize').textContent = '已下载 ' + mb(received) + ' MB'
+		}
+	}
 	if (step && !$('stop').disabled) {
 		steps.forEach(
 			(item, i) => (item.className = i + 1 < step ? 'done' : i + 1 === step ? 'active' : '')
@@ -866,7 +890,7 @@ async function run(action) {
 	$('preflight').hidden = true
 	$('stop').disabled = false
 	$('stop').textContent = '取消' + task
-	$('log').textContent = ''
+	visibleLog.data = ''
 	$('start').querySelector('span').textContent = setup ? '正在准备环境…' : '正在' + task + '…'
 	steps.forEach((item) => (item.className = ''))
 	status(setup ? '正在检查和安装工具链…' : '正在检查打包配置…', 'working')
@@ -921,12 +945,13 @@ async function run(action) {
 			}
 		} else {
 			status(task + '失败，请查看日志', 'failed')
-			const output = $('log').textContent
-			if (/No cached version|available for offline mode/i.test(output))
+			if (/No cached version|available for offline mode/i.test(taskOutput))
 				log('\n缺少离线依赖。请勾选「允许 Gradle 联网下载依赖」后重试。\n')
-			else if (/No space left on device|ENOSPC|not enough space on the disk/i.test(output))
+			else if (
+				/No space left on device|ENOSPC|not enough space on the disk/i.test(taskOutput)
+			)
 				log('\n磁盘空间不足。请在环境设置中查看缓存占用，或更换工作目录。\n')
-			else if (/SDK location not found|lib[\\/]jvm.cfg/i.test(output))
+			else if (/SDK location not found|lib[\\/]jvm.cfg/i.test(taskOutput))
 				log('\n请打开「环境设置」，重新检查 Android 工具链。\n')
 		}
 	} catch (error) {
@@ -934,6 +959,7 @@ async function run(action) {
 		status('请检查配置后重试', 'failed')
 	} finally {
 		clearInterval(clock)
+		taskOutput = ''
 		$('stop').hidden = true
 		$('preflight').hidden = false
 		tick()

@@ -280,6 +280,14 @@
 							<li>校验安装包</li>
 						</ol>
 					</div>
+					<div id="download" hidden>
+						<span id="downloadName"></span>
+						<span id="downloadSize"></span>
+						<progress
+							id="downloadProgress"
+							aria-labelledby="downloadName downloadSize"
+						></progress>
+					</div>
 					<div id="status" role="status">
 						<span id="message">等待开始</span>
 						<button id="openBuild" hidden>构建目录</button>

@@ -98,7 +98,7 @@ test('Java 启动文件存在但缺少 keytool、jvm.cfg 或 Gradle CLI 时，�
 	}
 })
 
-test('打包前检查不导出、不下载，取消后可重试，风险状态只看实际跳过项', async (t) => {
+test('打包前检查不导出、不下载，清空日志不影响后续输出和诊断，取消后可重试', async (t) => {
 	const temp = mkdtempSync(join(tmpdir(), 'packx-task-'))
 	const local = join(temp, '.local')
 	mockToolchain(local, host())
@@ -140,18 +140,51 @@ test('打包前检查不导出、不下载，取消后可重试，风险状态�
 		const child = process.getBuiltinModule('child_process')
 		const spawn = child.spawn
 		const jobs = [
-			'console.log("running"); setTimeout(()=>{},15000)',
+			'process.send({download:{name:"sdk.zip",received:1048576,total:4194304}}); setTimeout(()=>{},15000)',
+			`console.error("ENOSPC")
+			process.on("message", (action) => {
+				if (action === "continue") return console.log("正在清理")
+				console.error("导出失败")
+				process.exitCode = 1
+				process.disconnect()
+			})`,
 			'process.send({file:"out-risk-test/demo.apk",buildDir:"build",skipped:[]})',
 			'process.send({file:"android_debug_vapor.apk",skipped:["demo"]})'
 		]
-		child.spawn = (program, args, options) => spawn(program, ['-e', jobs.shift()], options)
+		child.spawn = (program, args, options) =>
+			(globalThis.job = spawn(program, ['-e', jobs.shift()], options))
 		process.getBuiltinModule('module').syncBuiltinESMExports()
 	})
 	await page.click('#start')
-	await page.waitForSelector('#log:has-text("running")')
+	await page.waitForSelector('#downloadName:has-text("sdk.zip")')
+	assert.equal(await page.innerText('#downloadSize'), '1.0 / 4.0 MB · 25%')
+	assert.equal(await page.locator('#downloadProgress').evaluate((bar) => bar.position), 0.25)
+	await app.evaluate(({ BrowserWindow }) => {
+		BrowserWindow.getAllWindows()[0].webContents.send('progress', {
+			download: { name: 'next.zip', received: 2097152, total: 0 }
+		})
+	})
+	await page.waitForSelector('#downloadName:has-text("next.zip")')
+	assert.equal(await page.innerText('#downloadSize'), '已下载 2.0 MB')
+	assert.equal(await page.locator('#downloadProgress').evaluate((bar) => bar.position), -1)
 	await page.click('#stop')
 	await page.waitForSelector('#message:has-text("已取消打包")')
+	assert.equal(await page.isVisible('#download'), false)
 	assert.equal(await page.isVisible('#reveal'), false)
+	await page.click('#start')
+	await page.waitForSelector('#log:has-text("ENOSPC")')
+	await page.click('#clearLog')
+	assert.equal(await page.textContent('#log'), '')
+	await app.evaluate(() => globalThis.job.send('continue'))
+	await page.waitForSelector('#log:has-text("正在清理")')
+	assert.equal(await page.innerText('#log'), '正在清理\n')
+	await page.click('#clearLog')
+	await app.evaluate(() => globalThis.job.send('finish'))
+	await page.waitForSelector('#status.failed')
+	const log = await page.innerText('#log')
+	assert.doesNotMatch(log, /ENOSPC|正在清理/)
+	assert.match(log, /导出失败/)
+	assert.match(log, /磁盘空间不足/)
 	await page.click('#start')
 	await page.waitForSelector('#status.success:has-text("打包完成，校验通过")')
 	assert.equal(await page.isVisible('#openBuild'), true)

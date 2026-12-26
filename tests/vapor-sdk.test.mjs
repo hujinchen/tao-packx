@@ -1,11 +1,14 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
+import childProcess from 'node:child_process'
+import { EventEmitter } from 'node:events'
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
+import { syncBuiltinESMExports } from 'node:module'
 import { dirname, join } from 'node:path'
 import { tmpdir } from 'node:os'
 import { builder, host } from '../platform.mjs'
 import { readExport, uniAppSdk } from '../project.mjs'
-import { officialArchive, ensureVaporSdk, vaporSdk } from '../vapor-sdk.mjs'
+import { digest, download, officialArchive, ensureVaporSdk, vaporSdk } from '../vapor-sdk.mjs'
 
 const alpha = '5.38.2026112503-alpha'
 const stable = '5.39.2026120809'
@@ -21,6 +24,34 @@ function fixture(t) {
 	}
 	return { root, put }
 }
+
+test('镜像超时或文件不符时换源，官方包也必须通过校验，取消后不重试', async (t) => {
+	const { root, put } = fixture(t)
+	const zip = join(root, 'gradle.zip')
+	put('gradle.zip', 'good')
+	const sha256 = await digest(zip)
+	const urls = ['https://a.test', 'https://b.test', 'https://official.test']
+	const codes = [28, 0, 0, 0, null]
+	const calls = []
+	const mock = t.mock.method(childProcess, 'spawn', (_, args) => {
+		const child = new EventEmitter()
+		calls.push(args.at(-1))
+		const code = codes.shift()
+		if (code === 0) writeFileSync(zip, calls.length === 3 ? 'good' : 'bad')
+		queueMicrotask(() => child.emit('close', code))
+		return child
+	})
+	syncBuiltinESMExports()
+	t.after(() => {
+		mock.mock.restore()
+		syncBuiltinESMExports()
+	})
+	assert.equal(await download(urls, zip, sha256), sha256)
+	assert.deepEqual(calls, urls)
+	await assert.rejects(download(urls[2], zip, sha256), /SHA-256 校验失败/)
+	await assert.rejects(download(urls, zip, sha256), /下载已中断/)
+	assert.equal(calls.length, 5)
+})
 
 test('正式版和未来的 Alpha 使用工具的实际版本，导出编译器必须一致', (t) => {
 	const { root, put } = fixture(t)
