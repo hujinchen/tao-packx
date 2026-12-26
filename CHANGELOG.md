@@ -1,6 +1,15 @@
 # 更新日志
 
-## [1.3.0](https://github.com/hujinchen/tao-packx/compare/v1.2.0...master)
+## [1.3.1](https://github.com/hujinchen/tao-packx/compare/v1.3.0...master)
+
+- Android 支持在首次打包前生成测试签名。安装工具链后，可在桌面版点击「生成测试签名」并复制 SHA1，用于申请 DCloud AppKey。命令行可用 `--test-certificate`，已有测试签名会直接复用。
+- 普通 uni-app 预检会提前提示未适配的服务商、微信 AppID 缺失或冲突、一键登录参数缺失和 iOS 微信 Universal Links 缺失。Vapor Android 也会在导出前检查个推 AppID 和推送通道配置。
+- Android 打包前检查版本码、最低系统版本和目标 SDK 版本。普通 uni-app 还会检查离线插件声明的设备架构（ABI）是否兼容，以及 Maven 依赖格式是否正确。
+- 修复部分 uni-app x 项目被误判为 Vapor 的问题。明确关闭 Vapor 或选择 `nativecode` 时会提前提示并停止打包，无法判断时会在导出后确认是否为 Vapor 字节码。
+- 修复 Vapor Android 忽略项目 `targetSdkVersion` 的问题。未配置时仍默认使用 36，打包后会核对 APK 中的实际目标版本。
+- 修复 Vapor Android 已填写 `uni-getLocation.tencent.key` 仍提示缺少腾讯定位密钥的问题。
+
+## [1.3.0](https://github.com/hujinchen/tao-packx/releases/tag/v1.3.0) · 2026-12-26
 
 - 新增桌面版「打包前检查」和命令行 `--check`，提前检查模块、输出目录和本地签名，显示 Android 证书指纹。普通 uni-app 插件预检会列出当前平台未适配的官方模块。
 - 桌面版支持取消检查、下载和构建，可打开本次构建目录，在「环境设置」查看缓存占用并清理旧构建和下载包。
