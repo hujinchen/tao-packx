@@ -6,6 +6,7 @@ def plugin = plan.uts.find { "uts-${it.id}" == project.name }
 android {
     namespace = plugin.namespace
     compileSdk 36
+    buildToolsVersion '36.0.0'
     defaultConfig {
         minSdk plan.minSdk
         ndk { abiFilters.addAll(plan.abis) }
@@ -25,5 +26,8 @@ kotlin { compilerOptions { jvmTarget.set(org.jetbrains.kotlin.gradle.dsl.JvmTarg
 dependencies {
     compileOnly files(plan.libraries)
     compileOnly 'com.alibaba:fastjson:1.2.83'
-    plan.maven.each { dep -> compileOnly dep }
+    plan.maven.each { dep ->
+        if (dep instanceof String) compileOnly dep
+        else compileOnly(dep.coordinate) { dep.excludes.each { rule -> exclude rule } }
+    }
 }

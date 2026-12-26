@@ -45,4 +45,6 @@ node packx.mjs /path/to/project --platform ios \
 
 支持网络、图片选择与预览、音视频、相机、文件、WebView 等模块。工具会编译插件源码并接入自带的 Frameworks 和 Libs，合并项目根目录、`nativeResources/ios/` 和插件中的 `Info.plist`、`UTS.entitlements` 和 `PrivacyInfo.xcprivacy`。隐私用途说明和应用能力需要项目自行配置。
 
-默认最低系统版本为 iOS 15，插件要求更高时取最高值。支付、地图、定位、登录、分享、推送、广告、认证模块和依赖 CocoaPods 的插件暂不支持，启用后会停止打包。
+默认最低系统版本为 iOS 15，插件要求更高时取最高值。Vapor 支持系统定位、微信登录/支付/分享和支付宝支付。微信配置放在 `app-ios.distribute.modules` 对应服务节点中，必须提供 `appid` 和 `universalLink`。支付宝需提供 `scheme` 或 `appid`。普通 uni-app iOS 支持系统定位、微信登录/支付/分享、支付宝支付和 UniPush 基础模块，推送还需在 Apple 开发者账号配置 APNs 能力。
+
+Vapor iOS 支持系统定位、腾讯定位和腾讯地图。腾讯服务使用项目模块配置中的 `uni-location.tencent`、`uni-getLocation.tencent` 或 `uni-map.tencent`，并填写腾讯位置服务 Key。普通 uni-app iOS 目前支持系统定位，第三方地图服务暂未适配。

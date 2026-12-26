@@ -12,9 +12,9 @@ import { basename, dirname, join, relative, resolve, sep } from 'node:path'
 import { pathToFileURL } from 'node:url'
 import { DOMParser, XMLSerializer } from '@xmldom/xmldom'
 import plist from 'plist'
-import { readPlist } from './modules.mjs'
+import { readPlist, mergePlist, podfileConfig } from './modules.mjs'
 import { inspectUniAppPlugins, pluginsForBuild } from '../uniapp-plugins.mjs'
-import { archiveIos, mergePlist, writeAppIcons } from '../ios.mjs'
+import { archiveIos, writeAppIcons } from '../ios.mjs'
 
 function files(dir, name) {
 	return readdirSync(dir, { recursive: true, withFileTypes: true })
@@ -64,6 +64,11 @@ function addPlugin(plugin, hello, info, entitlements) {
 		if (/\.(bundle|xcassets)$/i.test(name)) resources.push(name)
 	const pod = {
 		name: id,
+		dependencies: Object.fromEntries(
+			Object.entries(bundle.dependencies.pods).map(([name, args]) => [
+				name, args.filter((arg) => typeof arg === 'string')
+			])
+		),
 		version: '1.0.0',
 		summary: 'Tao PackX local plugin ' + id,
 		authors: 'Tao PackX',
@@ -108,6 +113,7 @@ export function prepareUniAppIos({
 	appKey,
 	bundle,
 	workspace,
+	sign,
 	allowMissingPlugins = false,
 	debugBase = false,
 	icons,
@@ -210,9 +216,21 @@ export function prepareUniAppIos({
 	}
 	const { names, values } = plugins.modulePlan
 	mergePlist(info, plugins.modulePlan.info)
-	const localPods = plugins.nativePlugins.map((plugin) =>
-		addPlugin(plugin, hello, info, entitlements)
-	)
+	const localPods = []
+	const sources = new Set()
+	const external = Object.create(null)
+	for (const plugin of plugins.nativePlugins) {
+		localPods.push(addPlugin(plugin, hello, info, entitlements))
+		const { pods, sources: urls } = plugin.bundle.dependencies
+		for (const url of urls) sources.add(url)
+		for (const [name, args] of Object.entries(pods)) {
+			// 指定源或 Git 仓库的依赖只能在 Podfile 中声明。
+			if (typeof args.at(-1) !== 'object') continue
+			if (external[name] && JSON.stringify(external[name]) !== JSON.stringify(args))
+				throw new Error('CocoaPods ' + name + ' 仓库配置冲突')
+			external[name] = args
+		}
+	}
 	const uts = join(hello, 'UTSPlugins')
 	for (const module of plugins.nativeUniModules) {
 		cpSync(module.platformDir, join(uts, module.name, 'app-ios'), { recursive: true })
@@ -231,6 +249,10 @@ export function prepareUniAppIos({
 		...plugins.nativeUniModules.map((m) => Number(m.config?.deploymentTarget ?? 13)),
 		...plugins.nativePlugins.map((p) => Number(p.bundle.config.deploymentTarget ?? 13))
 	)
+	if (sources.size || Object.keys(external).length) {
+		pod = podfileConfig(hello, sources, { HBuilder: external }) + pod
+		localPods.push('  packx[:targets][:HBuilder].each { |lib, args| pod lib.to_s, *args }')
+	}
 	pod = pod
 		.replace(subspecs, () => '\nuniapp_subspecs = ' + JSON.stringify(names))
 		.replace(platform, "\nplatform :ios, '" + deployment + "'")
@@ -250,6 +272,10 @@ export function prepareUniAppIos({
 	})
 	if (debugBase) info.UIFileSharingEnabled = true
 	writeFileSync(plistPath, plist.build(info))
+	if (names.includes('Push')) {
+		if (!sign?.aps) throw new Error('UniPush 需要带 aps-environment 的描述文件')
+		entitlements['aps-environment'] = sign.aps
+	}
 	writeFileSync(entitlementFile, plist.build(entitlements))
 	return { dir, hello, plistPath, entitlementFile, exported, plugins, deployment, debugBase }
 }
@@ -277,6 +303,8 @@ export function verifyUniAppIos(app, info, plan, bundle, appKey) {
 		['app-service.js', 'app-config.js'].some((file) => !existsSync(join(www, file)))
 	)
 		throw new Error('IPA 标识、版本、AppKey 或发行资源校验失败')
+	if (plugins.modulePlan.names.includes('Push') && ['appid','appkey','appsecret'].some(key=>info.getui?.[key] !== plugins.modulePlan.info.getui[key]))
+		throw new Error('IPA 的 UniPush 配置与项目不匹配')
 	if (plugins.nativePlugins.length) {
 		const entries = (info.dcloud_uniplugins ?? []).flatMap((entry) => entry.plugins)
 		const binaries = [join(app, info.CFBundleExecutable)]

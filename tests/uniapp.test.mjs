@@ -84,6 +84,8 @@ function androidFixture(t) {
 		'oaid_sdk',
 		'install-apk-release',
 		'breakpad-build-release',
+		'aps-release',
+		'aps-unipush-release',
 		'oauth-univerify-release',
 		'oauth-weixin-release',
 		'share-weixin-release',
@@ -218,4 +220,34 @@ test('普通 Android 仅在生成调试基座时引入调试库并开启根节�
 	const release = prepareUniAndroid({ ...args, debugBase: false })
 	assert.ok(!release.libraries.some((p) => p.includes('debug-server')))
 	assert.doesNotMatch(readFileSync(config, 'utf8'), /debug/i)
+})
+
+test('Android UniPush 替换旧推送注册，和一键登录共存且不依赖声明顺序', (t) => {
+	const args = androidFixture(t)
+	const path = 'assets/data/dcloud_properties.xml'
+	put(
+		join(args.sdk, 'SDK', path),
+		'<properties><features><feature name="Push"><module name="igexin"/></feature></features></properties>'
+	)
+	const unipush = { appid: 'push', appkey: 'test', appsecret: 'demo' }
+	const sdkConfigs = { oauth: { univerify: { appid: 'login' } }, push: { unipush } }
+	for (const modules of [
+		{ Push: {}, OAuth: {} },
+		{ OAuth: {}, Push: {} }
+	]) {
+		const source = { 'app-plus': { modules, distribute: { sdkConfigs } } }
+		const plan = prepareUniAndroid({ ...args, source })
+		assert.equal(plan.placeholders.GETUI_APPID, 'push')
+		assert.equal(plan.placeholders.GY_APP_ID, 'login')
+		assert.equal(plan.placeholders['plus.unipush.appsecret'], 'demo')
+		assert.equal(plan.libraries.filter((p) => p.includes('aps-')).length, 2)
+		const xml = readFileSync(join(args.dir, path), 'utf8')
+		assert.doesNotMatch(xml, /igexin/)
+		assert.match(xml, /module name="unipush".*GTPushService/)
+		assert.match(xml, /service name="push"/)
+		assert.match(
+			readFileSync(join(args.dir, 'AndroidManifest.xml'), 'utf8'),
+			/io.dcloud.unipush/
+		)
+	}
 })

@@ -5,6 +5,34 @@ import { parse } from 'jsonc-parser'
 export const sdkVersion = '5.38.2026112503-alpha'
 export const runtimeVersion = (version) => version.split('.').slice(0, 2).join('.')
 
+export function uniPushConfig(plus, platform, local) {
+	const push = plus.distribute?.sdkConfigs?.push ?? {}
+	const values = {}
+	const title = '普通 uni-app ' + (platform === 'ios' ? 'iOS' : 'Android') + ' UniPush'
+	const cfg = push.unipush ?? {}
+	if (
+		Object.keys(push).some((key) => key !== 'unipush') ||
+		(cfg.__platform__ && !cfg.__platform__.includes(platform)) ||
+		'fcm google hms huawei xiaomi oppo vivo meizu honor'.split(' ').some((key) => cfg[key])
+	)
+		throw new Error(title + ' 仅适配国内基础通道，暂不支持厂商或 FCM 推送')
+	for (const key of ['appid', 'appkey', 'appsecret']) {
+		const value = cfg[key] || local[key]
+		if (typeof value !== 'string' || !value.trim())
+			throw new Error(
+				title +
+					' 缺少 ' +
+					key +
+					'，请填写 sdkConfigs.push.unipush 或 ' +
+					(platform === 'ios'
+						? 'Info.plist 的 getui'
+						: 'manifestPlaceholders.json 的 plus.unipush.' + key)
+			)
+		values[key] = value.trim()
+	}
+	return values
+}
+
 export function projectManifest(dir) {
 	const errors = []
 	const data = parse(

@@ -47,6 +47,17 @@ export function coordinate(entry, id) {
 	return value
 }
 
+export function addMavenRepository(repositories, repo, id) {
+	if (['google()', 'mavenCentral()'].includes(repo)) return
+	const url =
+		String(repo).match(
+			/^maven\s*\{\s*url\s*=?\s*(?:uri\(\s*)?['"]([^'"]+)['"]\s*\)?\s*;?\s*\}$/
+		)?.[1] ?? repo
+	if (!/^https:\/\/[^\s'"{}]+$/.test(url))
+		throw new Error(id + ' 仅支持 HTTPS Maven 仓库 ' + repo)
+	repositories.add(url)
+}
+
 function xml(source, path) {
 	const doc = new DOMParser({
 		onError: (_, msg) => {
@@ -288,14 +299,7 @@ export function prepareNative(project, resources, manifest, dir, debugBase = fal
 			throw new Error(id + ' Gradle 插件 ID 无效')
 		const classpath = (gradle.dependencies ?? []).map((entry) => coordinate(entry, id))
 		for (const repo of [...(gradle.repositories ?? []), ...(data.repositories ?? [])]) {
-			if (['google()', 'mavenCentral()'].includes(repo)) continue
-			const url =
-				repo.match(
-					/^maven\s*\{\s*url\s*=?\s*(?:uri\(\s*)?['"]([^'"]+)['"]\s*\)?\s*;?\s*\}$/
-				)?.[1] ?? repo
-			if (!/^https:\/\/[^\s'"{}]+$/.test(url))
-				throw new Error(id + ' 仅支持 HTTPS Maven 仓库 ' + repo)
-			repositories.add(url)
+			addMavenRepository(repositories, repo, id)
 		}
 		applyMinSdk(plan, data.minSdkVersion, id)
 		restrict(data.abis, id)

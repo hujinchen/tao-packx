@@ -11,7 +11,7 @@ import {
 import { dirname, join, resolve } from 'node:path'
 import { createHash } from 'node:crypto'
 import { readConfig } from './native.mjs'
-import { iosModuleName, iosModulePlan } from './ios/modules.mjs'
+import { iosModuleName, iosModulePlan, podDependencies } from './ios/modules.mjs'
 import { androidModuleNames, androidModulePlan } from './android-uniapp/modules.mjs'
 
 function artifacts(dir, platform, libraries, sources = []) {
@@ -66,7 +66,8 @@ function readBundle(root, platform, id, name, importing = false) {
 		!registrations.some((item) => item.name === id && item.type === 'module')
 	)
 		throw new Error(`${id} 离线包缺少同名 ${platform} module 注册，请检查 package.json`)
-	return { root, platformDir, libraries, config }
+	const dependencies = platform === 'ios' ? podDependencies(config, id) : undefined
+	return { root, platformDir, libraries, config, dependencies }
 }
 
 export function importUniAppPlugin(project, { platform, workspace, id, folder }) {

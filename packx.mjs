@@ -110,6 +110,7 @@ async function main() {
 	if (values['check-plugins'] && !classic) throw new Error('插件预检仅适用于普通 uni-app')
 	if (values.check && values['check-plugins'])
 		throw new Error('--check 已包含插件预检，请单独使用其中一个选项')
+	let vaporIos
 	if (classic) {
 		const { previewUniAppPlugins } = await import('./uniapp-plugins.mjs')
 		const report = previewUniAppPlugins(project, {
@@ -150,8 +151,8 @@ async function main() {
 		const plan = vaporAndroidPlan(project, source)
 		console.log('Vapor Android minSdk', plan.minSdk, 'targetSdk', plan.targetSdk)
 	} else {
-		const { resolveIosModules } = await import('./ios.mjs')
-		resolveIosModules(source['app-ios']?.distribute?.modules)
+		const { vaporIosPlan } = await import('./ios.mjs')
+		vaporIos = vaporIosPlan(project, source['app-ios']?.distribute, source.appid)
 	}
 	const appkey = (values.appkey ?? process.env.TAO_PACKX_APPKEY)?.trim()
 	const icon = values.icon && resolve(project, values.icon)
@@ -275,9 +276,11 @@ async function main() {
 				'iOS 请使用 --bundle 和 --profile；--package、--sign、--online 仅用于 Android'
 			)
 		const { buildIos, checkXcode, checkIosSigning } = await import('./ios.mjs')
-		console.log(await checkXcode(classic))
+		console.log(await checkXcode(classic || vaporIos.selected.has('uni-map-tencent')))
 		const { profile } = values
 		const { bundle, ...sign } = await checkIosSigning({
+			push: classic && !!source['app-plus']?.modules?.Push,
+			associatedDomains: vaporIos?.associatedDomains,
 			profile,
 			bundle: values.bundle ?? (info.bundle || undefined),
 			debugBase
@@ -301,7 +304,7 @@ async function main() {
 				inspection,
 				allowMissingPlugins
 			})
-		} else result = await buildIos({ ...config, tool, sign })
+		} else result = await buildIos({ ...config, tool, sign, source })
 		deliver(result.ipa, bundle, result.version, sign.method, result.skipped)
 		return
 	}

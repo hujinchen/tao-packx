@@ -1,6 +1,13 @@
+import { uniPushConfig } from '../project.mjs'
 import { writeFileSync, mkdirSync, readdirSync } from 'node:fs'
 import { join } from 'node:path'
-import { androidSettings, applyMinSdk, coordinate, readConfig } from '../native.mjs'
+import {
+	addMavenRepository,
+	androidSettings,
+	applyMinSdk,
+	coordinate,
+	readConfig
+} from '../native.mjs'
 
 const names = {
 	Camera: 'io.dcloud.js.camera.CameraFeatureImpl',
@@ -13,6 +20,7 @@ const names = {
 
 export const androidModuleNames = new Set([
 	...Object.keys(names),
+	'Push',
 	'Webview-x5',
 	'FacialRecognitionVerify',
 	'Geolocation',
@@ -23,6 +31,7 @@ export const androidModuleNames = new Set([
 export function androidModulePlan(project, plus, plugins, uts) {
 	const settings = androidSettings(plus.distribute?.android)
 	const maven = []
+	const repositories = new Set()
 	for (const { id, config } of [
 		...plugins.filter((p) => p.bundle).map((p) => ({ id: p.id, config: p.bundle.config })),
 		...uts.filter((p) => !p.issue).map((p) => ({ id: p.name, config: p.config }))
@@ -32,11 +41,45 @@ export function androidModulePlan(project, plus, plugins, uts) {
 			settings.abis = settings.abis.filter((abi) => config.abis.includes(abi))
 			if (!settings.abis.length) throw new Error(id + ' 与应用或其他插件没有共同 ABI')
 		}
-		for (const dep of config.dependencies ?? []) maven.push(coordinate(dep, id))
+		for (const repo of config.repositories ?? []) addMavenRepository(repositories, repo, id)
+		for (const dep of config.dependencies ?? []) {
+			// 仅解析公开仓库坐标和 exclude 声明，不执行插件提供的 Gradle 脚本。
+			const block = dep?.source?.match(
+				/^\s*(?:implementation|api)\s*\(\s*['"]([^'"]+)['"]\s*[,)]\s*\{([^{}]+)\}\s*\)?\s*;?\s*$/
+			)
+			if (!block) {
+				maven.push(coordinate(dep, id))
+				continue
+			}
+			const excludes = block[2]
+				.trim()
+				.split(/[;\n]+/)
+				.filter((line) => line.trim())
+				.map((line) => {
+					const match = line
+						.trim()
+						.match(
+							/^exclude\s+group\s*:\s*['"]([\w.-]+)['"](?:\s*,\s*module\s*:\s*['"]([\w.-]+)['"])?$/
+						)
+					if (!match) throw new Error(id + ' 不支持的 Maven exclude 声明')
+					return { group: match[1], module: match[2] }
+				})
+			maven.push({ coordinate: coordinate(block[1], id), excludes })
+		}
 	}
 	const placeholdersPath = join(project, 'nativeResources/android/manifestPlaceholders.json')
 	const placeholders = readConfig(placeholdersPath)
 	const configs = plus.distribute?.sdkConfigs ?? {}
+	const push =
+		plus.modules?.Push &&
+		uniPushConfig(plus, 'android', {
+			appid:
+				placeholders['plus.unipush.appid'] ||
+				placeholders.PUSH_APPID ||
+				placeholders.GETUI_APPID,
+			appkey: placeholders['plus.unipush.appkey'] || placeholders.PUSH_APPKEY,
+			appsecret: placeholders['plus.unipush.appsecret'] || placeholders.PUSH_APPSECRET
+		})
 	const providers = {
 		'payment.alipay': ['AliPay', 'io.dcloud.feature.payment.alipay.AliPay'],
 		'payment.weixin': ['Payment-Weixin', 'io.dcloud.feature.payment.weixin.WeiXinPay'],
@@ -61,8 +104,9 @@ export function androidModulePlan(project, plus, plugins, uts) {
 			if (!entry) throw new Error('普通 uni-app Android 未适配服务 ' + group + '.' + service)
 			services[group].push([service, entry])
 			if (service === 'univerify') {
-				const id = cfg.appid || placeholders.GY_APP_ID || placeholders.GETUI_APPID
-				if (!id?.trim())
+				const id =
+					cfg.appid || placeholders.GY_APP_ID || (!push && placeholders.GETUI_APPID)
+				if (!id || !id.trim())
 					throw new Error(
 						[
 							'一键登录缺少离线应用 ID（GY_APP_ID）。',
@@ -87,7 +131,11 @@ export function androidModulePlan(project, plus, plugins, uts) {
 			}
 		}
 	}
-	return { settings, maven, placeholders, services, wxid }
+	if (push) {
+		placeholders.GETUI_APPID = push.appid
+		for (const [key, value] of Object.entries(push)) placeholders['plus.unipush.' + key] = value
+	}
+	return { settings, maven, repositories: [...repositories], placeholders, services, wxid }
 }
 
 // 普通 Android 离线 SDK 按功能选择库，不能把示例工程中的全部服务打入应用。
@@ -151,6 +199,22 @@ export function androidModules({
 	const allow = (...items) => permissions(items.map((p) => 'android.permission.' + p))
 	allow('INTERNET', 'ACCESS_NETWORK_STATE')
 	for (const name of Object.keys(modules)) {
+		if (name === 'Push') {
+			include('aps-release')
+			include('aps-unipush-release')
+			const impl = 'io.dcloud.feature.aps.APSFeatureImpl'
+			const push = register(features, 'feature', 'Push', impl)
+			for (const old of [...push.getElementsByTagName('module')]) push.removeChild(old)
+			register(push, 'module', 'unipush', 'io.dcloud.feature.unipush.GTPushService')
+			let services = properties.getElementsByTagName('services')[0]
+			if (!services)
+				services = properties.documentElement.appendChild(
+					properties.createElement('services')
+				)
+			register(services, 'service', 'push', impl)
+			allow('POST_NOTIFICATIONS')
+			continue
+		}
 		if (name === 'Webview-x5') {
 			include('webview-x5-release')
 			include('weex_webview-x5-release')

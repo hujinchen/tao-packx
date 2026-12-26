@@ -1,8 +1,8 @@
-import { existsSync, readFileSync } from 'node:fs'
+import { uniPushConfig } from '../project.mjs'
+import { existsSync, readFileSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import plist from 'plist'
 import { run } from '../platform.mjs'
-import { mergePlist } from '../ios.mjs'
 
 const iosMapping = {
 	'Camera': 'CameraGallery',
@@ -37,7 +37,8 @@ const iosSupported = new Set([
 	'Zip',
 	'Orientation',
 	'Audio',
-	'Canvas'
+	'Canvas',
+	'Push'
 ])
 
 export function iosModuleName(key) {
@@ -46,6 +47,26 @@ export function iosModuleName(key) {
 		: iosSupported.has(key)
 			? key
 			: undefined
+}
+
+export function mergePlist(target, source) {
+	for (const [key, value] of Object.entries(source)) {
+		if (Array.isArray(value))
+			target[key] = [
+				...new Map(
+					[...(target[key] ?? []), ...value].map((v) => [JSON.stringify(v), v])
+				).values()
+			]
+		else if (
+			value &&
+			typeof value === 'object' &&
+			!(value instanceof Date) &&
+			!Buffer.isBuffer(value)
+		)
+			target[key] = mergePlist(target[key] ?? {}, value)
+		else target[key] = value
+	}
+	return target
 }
 
 export function readPlist(file) {
@@ -83,6 +104,11 @@ export function iosModulePlan(project, plus, modules, uts) {
 	if (uts.some((item) => !item.issue) || names.has('FacialRecognitionVerify')) names.add('UTS')
 	const sdk = plus.distribute?.sdkConfigs ?? {}
 	const values = {}
+	if (names.has('Push')) {
+		names.add('Push-UniPush')
+		const getui = uniPushConfig(plus, 'ios', info.getui ?? {})
+		mergePlist(info, { getui, UIBackgroundModes: ['remote-notification'] })
+	}
 	const ios = (config) => config && (!config.__platform__ || config.__platform__.includes('ios'))
 	const pay = names.has('Payment') && ios(sdk.payment?.weixin)
 	for (const [group, pod] of [
@@ -140,4 +166,50 @@ export function iosModulePlan(project, plus, modules, uts) {
 		}
 	}
 	return { names: [...names], values, info }
+}
+
+export function podDependencies(config, id) {
+	const list = config['dependencies-pods'] ?? []
+	const sources = config['dependencies-pod-sources'] ?? []
+	if (!Array.isArray(list) || !Array.isArray(sources))
+		throw new Error(id + ' CocoaPods 依赖和源应为数组')
+	const https = (url) => typeof url === 'string' && URL.parse(url)?.protocol === 'https:'
+	if (!sources.every(https)) throw new Error(id + ' CocoaPods 源需要 HTTPS 地址')
+	const pods = Object.create(null)
+	for (const entry of list) {
+		const { name, version, source, repo } = entry ?? {}
+		if (
+			typeof name !== 'string' ||
+			!/^[\w.-]+(?:\/[\w.-]+)*$/.test(name) ||
+			Object.keys(entry).some((key) => !['version', 'name', 'source', 'repo'].includes(key))
+		)
+			throw new Error(id + ' CocoaPods 依赖请填写 name、version、source 或 repo')
+		let args
+		if (repo != null) {
+			if (!https(repo.git) || Object.entries(repo).some(([key, value]) =>
+				!['git', 'tag', 'branch', 'commit'].includes(key) || typeof value !== 'string' || !value.trim()
+			))
+				throw new Error(id + ' CocoaPods repo 需要 HTTPS git 地址和可选的 tag、branch 或 commit')
+			args = [repo]
+		} else {
+			if (typeof version !== 'string' || !/^(?:(?:~>|>=?|<=?|=|!=)\s*)?\d[\w.-]*$/.test(version))
+				throw new Error(id + ' CocoaPods ' + name + ' 需要有效的 version 或 repo')
+			if (source != null && !https(source)) throw new Error(id + ' CocoaPods source 需要 HTTPS 地址')
+			args = source ? [version, { source }] : [version]
+		}
+		if (pods[name] && JSON.stringify(pods[name]) !== JSON.stringify(args))
+			throw new Error(id + ' CocoaPods ' + name + ' 依赖配置冲突')
+		pods[name] = args
+	}
+	return { pods, sources }
+}
+
+// 插件参数通过 JSON 传递，避免让 Ruby 解释仓库地址和分支名。
+export function podfileConfig(dir, sources, targets) {
+	const urls = sources.size ? [...new Set(['https://cdn.cocoapods.org/', ...sources])] : []
+	writeFileSync(join(dir, 'pods.json'), JSON.stringify({ sources: urls, targets }))
+	return `require 'json'
+packx = JSON.parse(File.read(File.join(__dir__, 'pods.json')), symbolize_names: true)
+packx[:sources].each { |url| source url }
+`
 }

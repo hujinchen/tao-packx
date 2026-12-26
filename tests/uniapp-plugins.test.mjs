@@ -141,7 +141,7 @@ test('拒绝未知平台及 uni-app x 项目', (t) => {
 	assert.throws(() => inspectUniAppPlugins(project, { platform: 'android' }), /缺少 app-plus/)
 })
 
-test('命令行预检会报告不支持的官方模块，使用相对工作目录也不需要开发工具', (t) => {
+test('命令行预检会报告缺少的推送参数，使用相对工作目录也不需要开发工具', (t) => {
 	const project = fixture(t)
 	writeFileSync(
 		join(project, 'manifest.json'),
@@ -153,19 +153,19 @@ test('命令行预检会报告不支持的官方模块，使用相对工作目�
 		encoding: 'utf8'
 	})
 	assert.equal(result.status, 1)
-	assert.match(result.stderr, /模块兼容性.*Android.*Push/)
+	assert.match(result.stderr, /模块兼容性.*Android.*UniPush.*appid/)
 	assert.match(stripVTControlCharacters(result.stdout), /阻断 1 项/)
 })
 
 test('模块兼容性按平台预检，风险打包不能跳过未适配的官方模块', (t) => {
 	const project = fixture(t)
 	for (const platform of ['android', 'ios']) {
-		const source = { 'app-plus': { modules: { Push: {}, Camera: {} } } }
+		const source = { 'app-plus': { modules: { Unsupported: {}, Camera: {} } } }
 		const report = previewUniAppPlugins(project, { platform, source })
 		assert.equal(report.blocked, 1)
-		assert.match(report.moduleIssues[0], /Push/)
+		assert.match(report.moduleIssues[0], /Unsupported/)
 		const inspection = inspectUniAppPlugins(project, { platform, source })
-		assert.throws(() => pluginsForBuild(inspection, true), /Push/)
+		assert.throws(() => pluginsForBuild(inspection, true), /Unsupported/)
 	}
 	const source = { 'app-plus': { modules: { Contacts: {} } } }
 	assert.equal(previewUniAppPlugins(project, { platform: 'ios', source }).blocked, 0)
@@ -293,6 +293,36 @@ test('普通 Android 在预检时检查 SDK、离线插件依赖和 ABI', (t) =>
 	plugin.abis = ['arm64-v8a']
 	plugin.dependencies = ['bad dependency']
 	assert.match(report()[0], /select.*Maven/)
-	plugin.dependencies = ['example:lib:1.0']
+	plugin.dependencies = [
+		{ source: "implementation('example:lib:1.0', { exclude group: 'example', module: 'dup' })" }
+	]
+	plugin.repositories = ['http://repo.test']
+	assert.match(report()[0], /HTTPS/)
+	plugin.repositories = ['https://repo.test']
 	assert.deepEqual(report(), [])
+	const { modulePlan } = inspectUniAppPlugins(project, { source, platform: 'android' })
+	assert.deepEqual(modulePlan.repositories, ['https://repo.test'])
+	assert.deepEqual(modulePlan.maven, [
+		{ coordinate: 'example:lib:1.0', excludes: [{ group: 'example', module: 'dup' }] }
+	])
+	plugin.dependencies[0].source = "implementation('example:lib:1.0') { arbitraryCode() }"
+	assert.match(report()[0], /exclude/)
+})
+
+test('普通项目推送缺参数、启用厂商通道时不能风险打包', (t) => {
+	const project = fixture(t)
+	const unipush = { appid: 'test', appkey: 'dev' }
+	const source = {
+		'app-plus': { modules: { Push: {} }, distribute: { sdkConfigs: { push: { unipush } } } }
+	}
+	for (const platform of ['ios', 'android']) {
+		const inspect = () => inspectUniAppPlugins(project, { source, platform })
+		assert.throws(() => pluginsForBuild(inspect(), true), /appsecret/)
+		unipush.appsecret = 'test'
+		assert.equal(inspect().ready, true)
+		unipush.fcm = {}
+		assert.throws(() => pluginsForBuild(inspect(), true), /FCM/)
+		delete unipush.fcm
+		delete unipush.appsecret
+	}
 })

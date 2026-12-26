@@ -30,7 +30,11 @@ android {
         // DCloud 的启动加载动画按名称读取 drawable/icon。
         resValue 'drawable', 'icon', '@mipmap/taopackx_launcher'
         ndk { abiFilters.addAll(plan.abis) }
-        manifestPlaceholders = plan.placeholders + ['apk.applicationId': packageName, dcloudAppKey: appKey]
+        manifestPlaceholders = plan.placeholders + (plan.push ? [
+            'PUSH_APPID': plan.placeholders['plus.unipush.appid'],
+            'PUSH_APPKEY': plan.placeholders['plus.unipush.appkey'],
+            'PUSH_APPSECRET': plan.placeholders['plus.unipush.appsecret']
+        ] : [:]) + ['apk.applicationId': packageName, dcloudAppKey: appKey]
         if (plan.hooks) buildConfigField 'String[]', 'UTSHooksClassArray', '{' + plan.hooks.collect { json.toJson(it) }.join(',') + '}'
         if (plan.components) buildConfigField 'String', 'UTSRegisterComponents', json.toJson(json.toJson(plan.components))
     }
@@ -94,9 +98,13 @@ dependencies {
     annotationProcessor 'com.github.bumptech.glide:compiler:4.9.0'
     implementation 'com.alibaba:fastjson:1.2.83'
     implementation 'net.lingala.zip4j:zip4j:2.11.5'
-    plan.maven.each { dep -> implementation dep }
+    plan.maven.each { dep ->
+        if (dep instanceof String) implementation dep
+        else implementation(dep.coordinate) { dep.excludes.each { rule -> exclude rule } }
+    }
+    if (plan.push || plan.placeholders.GY_APP_ID) implementation 'com.getui:gtc-dcloud:3.2.16.7'
+    if (plan.push) implementation('com.getui:gtsdk:3.3.7.0') { exclude group: 'com.getui' }
     if (plan.placeholders.GY_APP_ID) {
-        implementation 'com.getui:gtc-dcloud:3.2.16.7'
         implementation('com.getui:gysdk:3.1.7.0') { exclude group: 'com.getui' }
     }
     plan.uts.each { plugin -> implementation project(":uts-${plugin.id}") }

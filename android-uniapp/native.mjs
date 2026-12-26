@@ -87,10 +87,12 @@ export function prepareUniAndroid({
 		permissions(['android.permission.INTERNET', 'android.permission.ACCESS_NETWORK_STATE'])
 	const plan = {
 		debugBase,
+		push: !!plus.modules?.Push,
 		...modulePlan.settings,
 		plugins: plugins.map(({ id }) => ({ id })),
 		uts: [],
 		maven: [...modulePlan.maven],
+		repositories: modulePlan.repositories,
 		hooks: [],
 		components: [],
 		placeholders: { ...modulePlan.placeholders },
@@ -112,6 +114,14 @@ export function prepareUniAndroid({
 		uts
 	})
 	writeFileSync(propertiesPath, serialize(properties))
+	if (plan.push) {
+		const entry = main.getElementsByTagName('activity')[0]
+		const filter = application('intent-filter', {}, entry)
+		application('action', { name: 'android.intent.action.VIEW' }, filter)
+		for (const kind of ['DEFAULT', 'BROWSABLE'])
+			application('category', { name: 'android.intent.category.' + kind }, filter)
+		application('data', { scheme: 'unipush', host: 'io.dcloud.unipush', path: '/' }, filter)
+	}
 	if (config.schemes) {
 		const filter = application('intent-filter', {}, main.getElementsByTagName('activity')[0])
 		application('action', { name: 'android.intent.action.VIEW' }, filter)
@@ -280,6 +290,11 @@ export function verifyUniApk({
 		throw new Error('APK 中的 AppID、版本或 dcloud_control.xml 与导出资源不一致')
 	const registered = JSON.parse(zip.readAsText('assets/dcloud_uniplugins.json')).nativePlugins
 	const classes = new Set(['io.dcloud.PandoraEntry', 'io.dcloud.PandoraEntryActivity'])
+	if (native.push) {
+		classes.add('io.dcloud.feature.aps.APSFeatureImpl')
+		classes.add('io.dcloud.feature.unipush.GTPushService')
+		classes.add('com.igexin.sdk.PushManager')
+	}
 	if (debugBase) classes.add('io.dcloud.debug.WebSocketService')
 	for (const item of native.registrations) {
 		for (const plugin of item.plugins) {

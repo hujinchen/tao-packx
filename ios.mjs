@@ -19,13 +19,14 @@ import { run, exportApp } from './platform.mjs'
 import { execFile } from 'node:child_process'
 import { promisify } from 'node:util'
 import { verifyVaporResources, iosIconSlots } from './project.mjs'
+import { readPlist, podDependencies, podfileConfig, mergePlist } from './ios/modules.mjs'
 import { writeProject } from './ios/xcode.mjs'
 
 const capture = { stdio: 'pipe' }
 
 const exec = promisify(execFile)
 
-export async function checkXcode(classic = false) {
+export async function checkXcode(needsPods = false) {
 	if (process.platform !== 'darwin') throw new Error('iOS 本地打包需要 macOS 和 Xcode')
 	const locate = (name) =>
 		(process.env.PATH || '')
@@ -52,7 +53,7 @@ export async function checkXcode(classic = false) {
 		['--sdk', 'iphoneos', '--show-sdk-path'],
 		'请安装 Xcode 的 iOS 平台组件。'
 	)
-	if (!classic) return version
+	if (!needsPods) return version
 	const pod = await check(locate('pod'), ['--version'], '请检查 CocoaPods 和 Ruby 运行环境。')
 	return version + ' · CocoaPods ' + pod
 }
@@ -121,25 +122,7 @@ function files(dir) {
 		.map((p) => join(p.parentPath, p.name))
 }
 
-export function mergePlist(target, source) {
-	for (const [key, value] of Object.entries(source)) {
-		if (Array.isArray(value))
-			target[key] = [
-				...new Map(
-					[...(target[key] ?? []), ...value].map((v) => [JSON.stringify(v), v])
-				).values()
-			]
-		else if (
-			value &&
-			typeof value === 'object' &&
-			!(value instanceof Date) &&
-			!Buffer.isBuffer(value)
-		)
-			target[key] = mergePlist(target[key] ?? {}, value)
-		else target[key] = value
-	}
-	return target
-}
+export { mergePlist } from './ios/modules.mjs'
 
 const base =
 	'uni-getAppAuthorizeSetting uni-getAppBaseInfo uni-getDeviceInfo uni-getSystemInfo uni-getSystemSetting uni-openAppAuthorizeSetting uni-prompt uni-rpx2px uni-storage uni-theme uni-getElementById uni-crash uni-privacy uni-dialogPage uni-event uni-exit uni-actionSheet uni-modal uni-form uni-convert2AbsFullPath uni-uasm uni-secure-network'.split(
@@ -152,6 +135,7 @@ const builtIn = new Set(
 )
 const dependencies = {
 	'uni-previewImage': ['uni-media'],
+	'uni-share-weixin': ['uni-network'],
 	'uni-chooseMedia': ['uni-media'],
 	'uni-camera': ['uni-media'],
 	'uni-barcode-scanning': ['uni-camera'],
@@ -166,28 +150,158 @@ const dependencies = {
 	'uni-install-wgt': ['uni-fileSystemManager', 'uni-zstd-decompress']
 }
 
-export function resolveIosModules(modules = {}) {
+const iosProviders = {
+	'uni-location-system': ['LocationSystemUniLocationSystem'],
+	'uni-location-tencent': ['LocationTencentUniLocationTencent'],
+	'uni-oauth-weixin': ['OauthWeixinUniOAuthWeixin', 'OauthWeixinWxlogin'],
+	'uni-payment-wxpay': ['PaymentWxpayUniPaymentWxpay', 'PaymentWxpayWxpay'],
+	'uni-payment-alipay': ['PaymentAlipayUniPaymentAlipay', 'PaymentAlipayAlipay'],
+	'uni-share-weixin': ['ShareWeixinUniShareWeixin', 'ShareWeixinWxShare']
+}
+const serviceModules = new Set(['uni-location', 'uni-payment', 'uni-share', 'uni-oauth'])
+const aliases = { 'uni-getLocation':'uni-location','uni-map':'uni-map-tencent' }
+
+export function resolveIosModules(modules = {}, info = {}, entitlements = {}, appid = '') {
 	const selected = new Set(base)
-	for (const name of Object.keys(modules)) {
-		if (!builtIn.has(name)) selected.add(name)
+	const configs = {}
+	for (const [name, data] of Object.entries(modules)) {
+		if (builtIn.has(name)) continue
+		const key = aliases[name] ?? name
+		if (name === 'uni-map' && Object.keys(data).some((k) => k !== 'tencent'))
+			throw new Error('Vapor iOS uni-map 仅适配腾讯地图')
+		if (Object.hasOwn(iosProviders, key)) {
+			const group = key.slice(0, key.lastIndexOf('-'))
+			selected.add(group)
+			configs[key] = data
+		} else {
+			selected.add(key)
+			if (serviceModules.has(key)) {
+				for (const [provider, cfg] of Object.entries(data)) {
+					const id = key + '-' + provider
+					if (!Object.hasOwn(iosProviders, id))
+						throw new Error('Vapor iOS 未适配服务 ' + id)
+					configs[id] = cfg
+				}
+			}
+		}
 	}
+	const providers = []
+	const hooksClasses = ['UTSSDKModulesDCloudUniCrashCrashManagerHookProxy']
 	for (const name of selected) {
-		if (
-			/^uni-(?:payment|oauth|share|push|ad(?:-|$)|verify|facial|map(?:-|$)|location(?:-|$)|getLocation$)/.test(
+		if (serviceModules.has(name)) {
+			const entries = Object.keys(configs).filter((key) => key.startsWith(name + '-'))
+			if (!entries.length && name === 'uni-location') entries.push('uni-location-system')
+			if (!entries.length) throw new Error(name + ' 缺少服务提供商配置')
+			for (const id of entries) selected.add(id)
+		} else if (Object.hasOwn(iosProviders, name)) {
+			const [, service, provider] = name.split('-')
+			const [type, hook] = iosProviders[name]
+			const prefix = 'UTSSDKModulesDCloudUni'
+			providers.push({ name: provider, service, class: prefix + type + 'ProviderImpl' })
+			if (hook) hooksClasses.push(prefix + hook + 'HookProxy')
+		} else if (
+			/^uni-(?:payment|oauth|share-|push|ad(?:-|$)|verify|facial|map-|location-)/.test(
 				name
-			)
+			) &&
+			name !== 'uni-map-tencent'
 		)
 			throw new Error('iOS 尚未适配需要账号或专用原生配置的模块 ' + name)
 		for (const dep of dependencies[name] ?? []) selected.add(dep)
 	}
-	selected.delete('uni-canvas')
-	selected.delete('uni-editor')
-	selected.delete('uni-cloud-client')
-	selected.delete('uni-install-wgt')
-	return selected
+	const components = [
+		{ delegateClass: 'UniInputElementRegister' },
+		{ delegateClass: 'UniTextareaElementRegister' }
+	]
+	if (selected.has('uni-map-tencent')) components.push({ delegateClass: 'UniMapElementRegister' })
+	if (selected.has('uni-map-tencent') || selected.has('uni-location-tencent')) {
+		const keys = new Set(
+			[
+				modules['uni-map']?.tencent?.key,
+				modules['uni-map-tencent']?.key,
+				configs['uni-location-tencent']?.key,
+				info.TencentLBSAPIKey
+			]
+				.map((value) => value?.trim())
+				.filter(Boolean)
+		)
+		if (keys.size > 1) throw new Error('腾讯地图和定位共用 TencentLBSAPIKey，请配置一致的 key')
+		const [key] = keys
+		if (!key) throw new Error('腾讯地图或定位缺少 tencent.key 或 TencentLBSAPIKey')
+		info.TencentLBSAPIKey = key
+	}
+	for (const [id, cfg] of Object.entries(configs)) {
+		if (id.startsWith('uni-location-')) continue
+		const alipay = id === 'uni-payment-alipay'
+		const name = alipay ? 'alipay' : 'weixin'
+		const existing = info.CFBundleURLTypes?.find(
+			(item) => item.CFBundleURLName?.toLowerCase() === name
+		)
+		const current = existing?.CFBundleURLSchemes?.[0]
+		const universalLink =
+			cfg.universalLink?.trim() || (alipay ? info.Alipay : info.WeChat)?.universalLink?.trim()
+		let scheme
+		if (alipay) {
+			scheme =
+				cfg.scheme?.trim() ||
+				current ||
+				'alix' + (cfg.appid || appid).replace(/[^a-zA-Z0-9.-]/g, '')
+			if (universalLink) mergePlist(info, { Alipay: { universalLink } })
+		} else {
+			scheme = cfg.appid?.trim() || info.WeChat?.appid?.trim()
+			if (!scheme || !universalLink) throw new Error(id + ' 需要微信 appid 和 universalLink')
+			if (
+				(info.WeChat?.appid && info.WeChat.appid !== scheme) ||
+				(info.WeChat?.universalLink && info.WeChat.universalLink !== universalLink)
+			)
+				throw new Error('微信登录、支付和分享的 appid 和 universalLink 必须一致')
+			mergePlist(info, { WeChat: { appid: scheme, universalLink } })
+		}
+		if (!/^[a-z][a-z0-9.+-]*$/i.test(scheme) || (existing && current !== scheme))
+			throw new Error(id + ' 回调 Scheme 无效或与 Info.plist 不一致')
+		if (!existing)
+			mergePlist(info, {
+				CFBundleURLTypes: [{ CFBundleURLName: name, CFBundleURLSchemes: [scheme] }]
+			})
+		mergePlist(info, {
+			LSApplicationQueriesSchemes: alipay
+				? ['alipay', 'alipays', 'safepay']
+				: ['weixin', 'weixinULAPI', 'weixinURLParamsAPI']
+		})
+		if (universalLink) {
+			const url = URL.parse(universalLink)
+			if (url?.protocol !== 'https:')
+				throw new Error(id + ' universalLink 需要有效的 HTTPS 链接')
+			mergePlist(entitlements, {
+				'com.apple.developer.associated-domains': ['applinks:' + url.hostname]
+			})
+		}
+	}
+	for (const name of ['uni-canvas', 'uni-editor', 'uni-cloud-client', 'uni-install-wgt'])
+		selected.delete(name)
+	return {
+		selected,
+		associatedDomains: !!entitlements['com.apple.developer.associated-domains']?.length,
+		registry: { providers, hooksClasses, components }
+	}
 }
 
-export function prepareIos(project, resources, manifest, sdk, dir, debugBase = false) {
+export function vaporIosPlan(project, distribute = {}, appid, info = {}, entitlements = {}) {
+	mergePlist(info, distribute.privacyDescription ?? {})
+	mergePlist(info, distribute.capabilities?.plists ?? {})
+	mergePlist(entitlements, distribute.capabilities?.entitlements ?? {})
+	for (const folder of [project, join(project, 'nativeResources/ios')]) {
+		mergePlist(info, readPlist(join(folder, 'Info.plist')))
+		mergePlist(entitlements, readPlist(join(folder, 'UTS.entitlements')))
+	}
+	const plan = resolveIosModules(distribute.modules, info, entitlements, appid)
+	if (plan.selected.has('uni-location') && !info.NSLocationWhenInUseUsageDescription?.trim())
+		throw new Error(
+			'iOS 定位请在 Info.plist 或 privacyDescription 填写 NSLocationWhenInUseUsageDescription'
+		)
+	return plan
+}
+
+export function prepareIos(project, resources, manifest, sdk, dir, debugBase = false, source = {}) {
 	mkdirSync(dir, { recursive: true })
 	const info = {
 		'CFBundleDisplayName': manifest.name,
@@ -217,26 +331,9 @@ export function prepareIos(project, resources, manifest, sdk, dir, debugBase = f
 	const appResources = []
 	const entitlements = {}
 	const privacy = {}
-	const loadPlist = (path, target) => {
-		if (existsSync(path)) mergePlist(target, plist.parse(readFileSync(path, 'utf8')))
-	}
+	const loadPlist = (path, target) => mergePlist(target, readPlist(path))
 	const config = (path) => (existsSync(path) ? parse(readFileSync(path, 'utf8')) : {})
-	const selected = resolveIosModules(manifest['app-ios']?.distribute?.modules)
 	const sourceDir = join(sdk, 'ExtApiSrc')
-	const allSources = files(sourceDir).filter((p) => p.endsWith('.swift'))
-	const sources = []
-	for (const name of selected) {
-		const matches = allSources.filter((p) => basename(p).startsWith(name + '-'))
-		if (!matches.length) throw new Error('iOS SDK 中未找到模块源码 ' + name)
-		sources.push(...matches)
-	}
-	const registry = {
-		hooksClasses: ['UTSSDKModulesDCloudUniCrashCrashManagerHookProxy'],
-		components: [
-			{ delegateClass: 'UniInputElementRegister' },
-			{ delegateClass: 'UniTextareaElementRegister' }
-		]
-	}
 	const libraryPaths = files(join(sdk, 'libs'))
 		.filter(
 			(p) => p.endsWith('/Info.plist') && /\.(xcframework|framework)\/Info.plist$/.test(p)
@@ -251,6 +348,11 @@ export function prepareIos(project, resources, manifest, sdk, dir, debugBase = f
 	])
 	if (debugBase) libraries.add('DCloudDebugServe')
 	const nativeLibraries = new Set()
+	const original = source['app-ios']?.distribute ?? {}
+	const distribute = manifest['app-ios']?.distribute ?? {}
+	const configIos = mergePlist(mergePlist({}, original), distribute)
+	const pods = {}
+	const podSources = new Set()
 	const native = join(project, 'nativeResources/ios')
 	const overlays = [project, native]
 	const pluginRoot = join(dirname(resources), 'uni_modules')
@@ -262,10 +364,6 @@ export function prepareIos(project, resources, manifest, sdk, dir, debugBase = f
 		const folder = join(pluginRoot, entry.name, 'utssdk/app-ios')
 		if (!existsSync(folder)) continue
 		const data = config(join(folder, 'config.json'))
-		if (data['dependencies-pods']?.length)
-			throw new Error(
-				entry.name + ' 依赖 CocoaPods，当前 iOS 本地流程仅支持插件自带的 Frameworks/Libs'
-			)
 		const name =
 			'unimodule' +
 			entry.name
@@ -273,6 +371,9 @@ export function prepareIos(project, resources, manifest, sdk, dir, debugBase = f
 				.map((s) => s[0].toUpperCase() + s.slice(1))
 				.join('')
 		if (!/^[a-zA-Z]\w+$/.test(name)) throw new Error('无效的 iOS 插件名 ' + entry.name)
+		const { pods: deps, sources } = podDependencies(data, entry.name)
+		if (Object.keys(deps).length) pods[name] = deps
+		for (const source of sources) podSources.add(source)
 		const pluginSources = files(join(folder, 'src')).filter((p) =>
 			/\.(swift|m|mm|c|cpp)$/.test(p)
 		)
@@ -280,6 +381,8 @@ export function prepareIos(project, resources, manifest, sdk, dir, debugBase = f
 		plugins.push({ name, id: entry.name, folder, data, sources: pluginSources })
 		overlays.push(folder)
 		mergePlist(info, data.plists ?? {})
+		loadPlist(join(folder, 'Info.plist'), info)
+		loadPlist(join(folder, 'UTS.entitlements'), entitlements)
 		for (const framework of data.frameworks ?? []) {
 			if (!/^[\w.]+$/.test(framework))
 				throw new Error(entry.name + ' 无效的 iOS 系统库 ' + framework)
@@ -305,13 +408,53 @@ export function prepareIos(project, resources, manifest, sdk, dir, debugBase = f
 			console.log(entry.name + ' 最低 iOS ' + data.deploymentTarget)
 	}
 	for (const folder of overlays) {
-		loadPlist(join(folder, 'Info.plist'), info)
-		loadPlist(join(folder, 'UTS.entitlements'), entitlements)
 		loadPlist(join(folder, 'PrivacyInfo.xcprivacy'), privacy)
 		const res = join(folder, 'Resources')
 		if (existsSync(res))
 			for (const name of readdirSync(res))
 				if (!name.startsWith('.')) appResources.push(join(res, name))
+	}
+	const { selected, registry } = vaporIosPlan(
+		project,
+		configIos,
+		manifest.id,
+		info,
+		entitlements
+	)
+	if (selected.has('uni-map-tencent')) {
+		appResources.push(join(sdk, 'Resources/uni-map-tencent.bundle'))
+		pods.DCloudUTSExtAPI = {
+			'Tencent-MapSDK': ['5.7.0'],
+			'Tencent-MapVisualPlugin': ['3.1.0'],
+			'Tencent-MapFoundation': ['>= 3.3.0'],
+			'Tencent-MapUtils': ['1.2.3']
+		}
+	}
+	const allSources = files(sourceDir).filter((p) => p.endsWith('.swift'))
+	const sources = []
+	for (const name of selected) {
+		const matches = allSources.filter((p) =>
+			serviceModules.has(name)
+				? basename(p) === name + '-index.swift'
+				: basename(p).startsWith(name + '-')
+		)
+		if (!matches.length) throw new Error('iOS SDK 中未找到模块源码 ' + name)
+		sources.push(...matches)
+	}
+	const extLibraries = []
+	const wechat = registry.providers.some((p) => ['weixin', 'wxpay'].includes(p.name))
+	if (selected.has('uni-location')) libraries.add('DCloudPermissionLocation')
+	if (wechat) {
+		const wx = join(sdk, 'libs/WeChatSDK')
+		if (!existsSync(join(wx, 'libWeChatSDK.a')) || !existsSync(join(wx, 'WXApi.h')))
+			throw new Error('iOS SDK 缺少 WeChatSDK')
+		extLibraries.push(join(wx, 'libWeChatSDK.a'))
+		writeFileSync(
+			join(dir, 'module.modulemap'),
+			'module PackXWeChat { header ' + JSON.stringify(join(wx, 'WXApi.h')) + ' export * }'
+		)
+		writeFileSync(join(dir, 'WeChat.swift'), '@_exported import PackXWeChat\n')
+		sources.push(join(dir, 'WeChat.swift'))
 	}
 	// 库使用的 import 决定额外链接库；系统 framework 由 Swift 自动链接。
 	for (const path of [...sources, ...plugins.flatMap((p) => p.sources)]) {
@@ -349,7 +492,11 @@ export function prepareIos(project, resources, manifest, sdk, dir, debugBase = f
 			if (!slice) throw new Error(name + ' 缺少 iOS arm64 真机架构')
 			path = join(path, slice.LibraryIdentifier, slice.LibraryPath)
 		}
-		linked.push(path)
+		if (name === 'AlipaySDK') appResources.push(join(path, 'AlipaySDK.bundle'))
+		// 静态服务库只链接到实现它们的 ExtAPI，避免在主应用或其他插件重复加载同名类。
+		if (['AlipaySDK','TencentLBS','DCloudPermissionLocation'].includes(name))
+			extLibraries.push(path)
+		else linked.push(path)
 		if (
 			path.endsWith('.framework') &&
 			run('file', ['-b', join(path, basename(path, '.framework'))], capture).includes(
@@ -403,11 +550,17 @@ export function prepareIos(project, resources, manifest, sdk, dir, debugBase = f
 	writeFileSync(join(dir, 'Info.plist'), plist.build(info))
 	writeFileSync(join(dir, 'App.entitlements'), plist.build(entitlements))
 	const targets = []
+	const searchPaths = [...linked,...extLibraries]
 	const commonSettings = {
+		...(wechat ? { SWIFT_INCLUDE_PATHS: ['$(inherited)', dir] } : {}),
+		LIBRARY_SEARCH_PATHS: [
+			'$(inherited)',
+			...new Set(searchPaths.filter((p) => p.endsWith('.a')).map(dirname))
+		],
 		FRAMEWORK_SEARCH_PATHS: [
 			'$(inherited)',
 			'$(BUILT_PRODUCTS_DIR)',
-			...new Set(linked.filter((p) => p.endsWith('.framework')).map(dirname))
+			...new Set(searchPaths.filter((p) => p.endsWith('.framework')).map(dirname))
 		],
 		HEADER_SEARCH_PATHS: [
 			'$(inherited)',
@@ -454,7 +607,7 @@ export function prepareIos(project, resources, manifest, sdk, dir, debugBase = f
 			name: plugin.name,
 			sources: [...plugin.sources, join(folder, 'UTSOC.mm')],
 			resources: [join(folder, 'uts-config.json')],
-			libraries: linked,
+			libraries: plugin.name === 'DCloudUTSExtAPI' ? [...linked, ...extLibraries] : linked,
 			depends,
 			settings: commonSettings
 		})
@@ -473,11 +626,29 @@ export function prepareIos(project, resources, manifest, sdk, dir, debugBase = f
 			CODE_SIGN_ENTITLEMENTS: join(dir, 'App.entitlements')
 		}
 	})
+	const deploymentTarget = String(
+		Math.max(15, ...plugins.map((p) => Number(p.data.deploymentTarget ?? 15)))
+	)
+	const needsPods = Object.keys(pods).length > 0
+	if (needsPods) {
+		writeFileSync(
+			join(dir, 'Podfile'),
+			`${podfileConfig(dir, podSources, pods)}
+platform :ios, '${deploymentTarget}'
+target '${targets.at(-1).name}' do
+end
+packx[:targets].each do |name, dependencies|
+  target name.to_s do
+    dependencies.each { |lib, args| pod lib.to_s, *args }
+  end
+end
+`
+		)
+	}
 	return {
 		targets,
-		deploymentTarget: String(
-			Math.max(15, ...plugins.map((p) => Number(p.data.deploymentTarget ?? 15)))
-		),
+		needsPods,
+		deploymentTarget,
 		modules: [...selected],
 		plugins: plugins.map((p) => p.id)
 	}
@@ -529,17 +700,25 @@ export async function readIosProfile(profile) {
 	}
 }
 
-export async function checkIosSigning({ profile, bundle, debugBase }) {
-	return signingInfo(
-		await readIosProfile(profile),
+export async function checkIosSigning({ profile, bundle, debugBase, push, associatedDomains }) {
+	const data = await readIosProfile(profile)
+	const aps = data.Entitlements?.['aps-environment']
+	if (push && !['production', 'development'].includes(aps))
+		throw new Error('UniPush 需要带 Push Notifications 能力的描述文件（aps-environment）')
+	if (associatedDomains && !data.Entitlements?.['com.apple.developer.associated-domains'])
+		throw new Error('通用链接需要带 Associated Domains 能力的描述文件')
+	const sign = signingInfo(
+		data,
 		bundle,
 		run('security', ['find-identity', '-v', '-p', 'codesigning'], capture),
 		Date.now(),
 		debugBase
 	)
+	return push ? { ...sign, aps } : sign
 }
 
 export async function buildIos({
+	source,
 	sign,
 	project,
 	bundle,
@@ -550,11 +729,12 @@ export async function buildIos({
 	debugBase = false
 }) {
 	const sdk = await ensureVaporSdk(join(workspace, '.local'), 'ios', tool.version)
-	const { resources, manifest } = await exportApp(project, 'ios', undefined, tool)
+	const { resources, manifest } = await exportApp(project, 'ios', source, tool)
 	if (!/^\d+$/.test(String(manifest.version.code))) throw new Error('iOS versionCode 必须是整数')
 	const dir = join(workspace, '.local/build', debugBase ? 'ios-base' : 'ios', bundle)
-	const plan = prepareIos(project, resources, manifest, sdk, dir, debugBase)
+	const plan = prepareIos(project, resources, manifest, sdk, dir, debugBase, source)
 	process.send?.({ buildDir: dir })
+	if (plan.needsPods && !plan.modules.includes('uni-map-tencent')) await checkXcode(true)
 	const app = plan.targets.at(-1)
 	Object.assign(app.settings, {
 		PRODUCT_BUNDLE_IDENTIFIER: bundle,
@@ -579,7 +759,14 @@ export async function buildIos({
 		'插件',
 		plan.plugins.join(', ') || '无'
 	)
-	const { ipa, binary } = archiveIos({ dir, profile, bundle, sign, xcode })
+	const { ipa, binary } = archiveIos({
+		dir,
+		profile,
+		bundle,
+		sign,
+		xcode,
+		needsPods: plan.needsPods
+	})
 	const info = JSON.parse(
 		run('plutil', ['-convert', 'json', '-o', '-', join(binary, 'Info.plist')], capture)
 	)
@@ -596,7 +783,7 @@ export async function buildIos({
 	return { ipa, version: manifest.version }
 }
 
-export function archiveIos({ dir, profile, bundle, sign, xcode, hello }) {
+export function archiveIos({ dir, profile, bundle, sign, xcode, hello, needsPods }) {
 	const installed = join(homedir(), 'Library/MobileDevice/Provisioning Profiles')
 	mkdirSync(installed, { recursive: true })
 	copyFileSync(resolve(profile), join(installed, sign.uuid + '.mobileprovision'))
@@ -606,13 +793,15 @@ export function archiveIos({ dir, profile, bundle, sign, xcode, hello }) {
 	const env = { ...process.env }
 	delete env.ELECTRON_RUN_AS_NODE
 	delete env.TAO_PACKX_APPKEY
-	if (hello) run('pod', ['install', '--no-repo-update'], { cwd: hello, env })
+	if (hello || needsPods) run('pod', ['install', '--no-repo-update'], { cwd: hello || dir, env })
 	run(
 		'xcodebuild',
 		[
 			...(hello
 				? ['-workspace', join(hello, 'HBuilder-Hello.xcworkspace'), '-scheme', 'HBuilder']
-				: ['-project', xcode, '-scheme', 'PackX-Archive']),
+				: needsPods
+					? ['-workspace', join(dir, 'PackX.xcworkspace'), '-scheme', 'PackX-Archive']
+					: ['-project', xcode, '-scheme', 'PackX-Archive']),
 			'-sdk',
 			'iphoneos',
 			'-configuration',

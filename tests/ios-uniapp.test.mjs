@@ -168,9 +168,10 @@ test('普通 uni-app iOS 通过 SDK 的本地 Pod 引入登录、定位、分享
 		_dp_type: 'nativeplugin',
 		_dp_nativeplugin: {
 			ios: {
-				plugins: [{ name: id, type: 'module', class: 'LocalFilePicker' }],
-				parameters: { custom: { key: 'custom:token' } },
-				frameworks: ['UIKit.framework']
+				'plugins': [{ name: id, type: 'module', class: 'LocalFilePicker' }],
+				'parameters': { custom: { key: 'custom:token' } },
+				'dependencies-pods': [{ name: 'SVGKit', version: '2.1.0' }],
+				'frameworks': ['UIKit.framework']
 			}
 		}
 	})
@@ -203,6 +204,7 @@ test('普通 uni-app iOS 通过 SDK 的本地 Pod 引入登录、定位、分享
 		readFileSync(join(plan.hello, 'PackXPlugins', id, id + '.podspec.json'))
 	)
 	assert.deepEqual(podspec.vendored_libraries, ['libFiles.a'])
+	assert.deepEqual(podspec.dependencies, { SVGKit: ['2.1.0'] })
 	assert.deepEqual(podspec.frameworks, ['UIKit'])
 	assert.deepEqual(podspec.resources, ['Files.bundle'])
 	const info = plist.parse(readFileSync(plan.plistPath, 'utf8'))
@@ -251,5 +253,21 @@ test('iOS 基座兼容官方 SDK 根目录 control.xml，启用文件共享并�
 	assert.doesNotMatch(
 		readFileSync(join(dirname(release.plistPath), 'control.xml'), 'utf8'),
 		/debug/i
+	)
+})
+
+test('普通 iOS 从本地读取 UniPush 配置，按描述文件写入推送环境', (t) => {
+	const args = fixture(t, { modules: { Push: {} } })
+	const getui = { appid: 'push', appkey: 'demo', appsecret: 'test' }
+	write(join(args.project, 'Info.plist'), plist.build({ getui, UIBackgroundModes: ['audio'] }))
+	assert.throws(() => prepareUniAppIos(args), /aps-environment/)
+	const plan = prepareUniAppIos({ ...args, sign: { aps: 'production' } })
+	assert.match(readFileSync(join(plan.hello, 'Podfile'), 'utf8'), /Push-UniPush/)
+	const info = plist.parse(readFileSync(plan.plistPath, 'utf8'))
+	assert.deepEqual(info.getui, getui)
+	assert.deepEqual(info.UIBackgroundModes, ['audio', 'remote-notification'])
+	assert.equal(
+		plist.parse(readFileSync(plan.entitlementFile, 'utf8'))['aps-environment'],
+		'production'
 	)
 })

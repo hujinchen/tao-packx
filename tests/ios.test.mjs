@@ -4,14 +4,98 @@ import { createHash } from 'node:crypto'
 import { mkdtempSync, mkdirSync, writeFileSync, readFileSync, rmSync, utimesSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { signingInfo, profileBundle, mergePlist, checkXcode, resolveIosModules } from '../ios.mjs'
+import {
+	vaporIosPlan,
+	signingInfo,
+	profileBundle,
+	mergePlist,
+	checkXcode,
+	resolveIosModules
+} from '../ios.mjs'
 import { writeProject } from '../ios/xcode.mjs'
 import { readExport, projectInfo } from '../project.mjs'
 
-test('Vapor iOS 预检也会拦截模块间接引入的定位和地图依赖', () => {
-	for (const name of ['uni-getLocation', 'uni-chooseLocation', 'uni-payment']) {
-		assert.throws(() => resolveIosModules({ [name]: {} }), /未适配/)
+test('Vapor iOS 只注册选中的服务，共用微信回调并保留已有配置', () => {
+	const wx = { appid: 'wx123', universalLink: 'https://example.com/wx/' }
+	const info = {
+		CFBundleURLTypes: [{ CFBundleURLName: 'Alipay', CFBundleURLSchemes: ['custompay'] }]
 	}
+	const entitlements = { 'com.apple.developer.associated-domains': ['applinks:other.test'] }
+	const { selected, registry } = resolveIosModules(
+		{
+			'uni-getLocation': {},
+			'uni-payment': { alipay: {}, wxpay: wx },
+			'uni-oauth': { weixin: wx },
+			'uni-share': { weixin: wx }
+		},
+		info,
+		entitlements
+	)
+	assert.equal(selected.has('uni-location-tencent'), false)
+	assert.ok(selected.has('uni-network'))
+	assert.deepEqual(
+		registry.providers.map((p) => p.name),
+		['system', 'alipay', 'wxpay', 'weixin', 'weixin']
+	)
+	assert.ok(
+		registry.providers.some(
+			(p) => p.class === 'UTSSDKModulesDCloudUniOauthWeixinUniOAuthWeixinProviderImpl'
+		)
+	)
+	assert.equal(new Set(registry.hooksClasses).size, 5)
+	assert.deepEqual(info.WeChat, wx)
+	assert.deepEqual(
+		info.CFBundleURLTypes.map((x) => x.CFBundleURLSchemes),
+		[['custompay'], ['wx123']]
+	)
+	assert.deepEqual(entitlements['com.apple.developer.associated-domains'], [
+		'applinks:other.test',
+		'applinks:example.com'
+	])
+	assert.throws(
+		() =>
+			resolveIosModules({
+				'uni-payment': { wxpay: wx },
+				'uni-share': { weixin: { ...wx, appid: 'wxother' } }
+			}),
+		/一致/
+	)
+	assert.throws(
+		() =>
+			resolveIosModules({ 'uni-oauth': { weixin: { ...wx, universalLink: 'http://test' } } }),
+		/HTTPS/
+	)
+	assert.throws(() => resolveIosModules({ 'uni-payment': {} }), /服务提供商/)
+	assert.throws(() => resolveIosModules({ 'uni-oauth': { other: {} } }), /未适配/)
+	assert.throws(() => resolveIosModules({ 'uni-push': {} }), /未适配/)
+	const pay = {}
+	const ali = resolveIosModules({ 'uni-payment': { alipay: {} } }, pay, {}, '__UNI__123')
+	assert.equal(ali.selected.has('uni-payment-wxpay'), false)
+	assert.equal(pay.CFBundleURLTypes[0].CFBundleURLSchemes[0], 'alixUNI123')
+})
+
+test('Vapor iOS 选点补齐地图与定位，预检识别项目 plist 和缺失的隐私用途', (t) => {
+	const dir = mkdtempSync(join(tmpdir(), 'packx-location-'))
+	t.after(() => rmSync(dir, { recursive: true, force: true }))
+	const modules = { 'uni-chooseLocation': {} }
+	assert.throws(() => vaporIosPlan(dir, { modules }), /tencent.key/)
+	modules['uni-map'] = { tencent: { key: 'demo' } }
+	assert.throws(() => vaporIosPlan(dir, { modules }), /NSLocationWhenInUseUsageDescription/)
+	const info = {}
+	const plan = vaporIosPlan(
+		dir,
+		{ modules, privacyDescription: { NSLocationWhenInUseUsageDescription: '用于选点' } },
+		'demo',
+		info
+	)
+	assert.equal(info.TencentLBSAPIKey, 'demo')
+	assert.ok(plan.selected.has('uni-map-tencent'))
+	assert.ok(plan.selected.has('uni-location-system'))
+	assert.ok(plan.registry.components.some((p) => p.delegateClass === 'UniMapElementRegister'))
+	assert.throws(
+		() => resolveIosModules({ ...modules, 'uni-location': { tencent: { key: 'other' } } }),
+		/一致/
+	)
 })
 
 test(
