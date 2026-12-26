@@ -1,6 +1,6 @@
 # 更新日志
 
-## [未发布](https://github.com/hujinchen/tao-packx/compare/v1.2.0...master)
+## [1.3.0](https://github.com/hujinchen/tao-packx/compare/v1.2.0...master)
 
 - 新增桌面版「打包前检查」和命令行 `--check`，提前检查模块、输出目录和本地签名，显示 Android 证书指纹。普通 uni-app 插件预检会列出当前平台未适配的官方模块。
 - 桌面版支持取消检查、下载和构建，可打开本次构建目录，在「环境设置」查看缓存占用并清理旧构建和下载包。
