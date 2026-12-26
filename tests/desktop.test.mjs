@@ -614,8 +614,8 @@ test('包名按 AppID 生成，固定描述文件锁定 Bundle ID，通配符允
 		ipcMain.removeHandler('profile-bundle')
 		ipcMain.handle('profile-bundle', (_, path) => path.replace('.mobileprovision', ''))
 		ipcMain.removeHandler('run')
-		ipcMain.handle('run', (event, action, values) => {
-			event.sender.send('progress', { text: action + ' ' + values.bundle })
+		ipcMain.handle('run', (_, action, { bundle }) => {
+			globalThis.preflight = { action, bundle }
 			return { ok: true }
 		})
 	})
@@ -662,7 +662,10 @@ test('包名按 AppID 生成，固定描述文件锁定 Bundle ID，通配符允
 	assert.match(await page.innerText('#bundleHint'), /org\.demo\.third.*unix\.UNIA944F1E/)
 	await page.click('#preflight')
 	await page.waitForSelector('#status.success')
-	assert.match(await page.innerText('#log'), /check unix\.UNIA944F1E/)
+	assert.deepEqual(await app.evaluate(() => globalThis.preflight), {
+		action: 'check',
+		bundle: 'unix.UNIA944F1E'
+	})
 	await page.reload()
 	await page.waitForSelector('#metadata:has-text("third")')
 	await selectIos()
