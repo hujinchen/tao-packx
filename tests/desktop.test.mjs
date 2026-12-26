@@ -135,11 +135,12 @@ test('打包前检查不导出、不下载，清空日志不影响后续输出�
 	for (const path of ['unpackage', '.local/downloads', '.local/build'])
 		assert.ok(!existsSync(join(temp, path)))
 
-	// 只替换构建命令，仍通过实际子进程、IPC 和系统取消操作验证结果。
+	// 只替换任务命令，仍通过实际子进程、IPC 和系统取消操作验证结果。
 	await app.evaluate(() => {
 		const child = process.getBuiltinModule('child_process')
 		const spawn = child.spawn
 		const jobs = [
+			'setTimeout(()=>{},15000)',
 			'process.send({download:{name:"sdk.zip",received:1048576,total:4194304}}); setTimeout(()=>{},15000)',
 			`console.error("ENOSPC")
 			process.on("message", (action) => {
@@ -155,6 +156,25 @@ test('打包前检查不导出、不下载，清空日志不影响后续输出�
 			(globalThis.job = spawn(program, ['-e', jobs.shift()], options))
 		process.getBuiltinModule('module').syncBuiltinESMExports()
 	})
+	const preflight = page.locator('#preflight')
+	const start = page.locator('#start')
+	const layout = async (button) => [
+		await button.boundingBox(),
+		await start.boundingBox(),
+		await start.innerText()
+	]
+	const before = await layout(preflight)
+	await preflight.click()
+	const cancel = page.getByRole('button', { name: '取消检查' })
+	await cancel.waitFor()
+	const during = await layout(cancel)
+	const disabled = await start.isDisabled()
+	await cancel.click()
+	await page.waitForSelector('#message:has-text("已取消检查")')
+	await page.waitForSelector('#preflight:enabled')
+	assert.deepEqual(during, before)
+	assert.deepEqual(await layout(preflight), before)
+	assert.ok(disabled)
 	await page.click('#start')
 	await page.waitForSelector('#downloadName:has-text("sdk.zip")')
 	assert.equal(await page.innerText('#downloadSize'), '1.0 / 4.0 MB · 25%')
@@ -809,7 +829,14 @@ test('按项目恢复打包选项，凭据可选加密保存并可忘记', async
 	assert.match(await page.innerText('#signHint'), /测试签名/)
 	await page.fill('#appkey', 'secret-appkey')
 	await page.check('#rememberAppkey')
-	await page.click('#sign')
+	const options = page.locator('.build-options')
+	await options.evaluate((el) => el.scrollIntoView({ block: 'center' }))
+	const position = () => options.evaluate((el) => el.getBoundingClientRect().top)
+	const top = await position()
+	for (const id of ['debugBase', 'release', 'sign', 'test', 'sign']) {
+		await page.check('#' + id)
+		assert.equal(await position(), top)
+	}
 	await page.fill('#store', 'demo.jks')
 	await page.fill('#alias', 'release')
 	await page.fill('#storePassword', 'secret-store')
@@ -823,7 +850,8 @@ test('按项目恢复打包选项，凭据可选加密保存并可忘记', async
 	assert.equal(await page.inputValue('#appkey'), '')
 	assert.equal(await page.inputValue('#store'), '')
 	assert.equal(await page.inputValue('#keyPassword'), '')
-	await choose(first)
+	await page.selectOption('#recentProjects', first)
+	await page.waitForFunction(() => document.getElementById('rememberPasswords').checked)
 	await page.reload()
 	await page.waitForFunction(() => document.getElementById('rememberPasswords').checked)
 	assert.equal(await page.isChecked('#sign'), true)

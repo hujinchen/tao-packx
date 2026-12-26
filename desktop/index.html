@@ -47,6 +47,25 @@
 				<circle cx="12" cy="12" r="9" />
 				<path d="m8 12 3 3 5-6" />
 			</symbol>
+			<symbol id="android" viewBox="0 0 24 24">
+				<path d="M2 17a10 10 0 0 1 20 0ZM5 4l3 4m11-4-3 4" fill="currentColor" />
+				<path d="M7.5 13h.1m8.8 0h.1" stroke="white" stroke-width="2.3" />
+			</symbol>
+			<symbol id="phone" viewBox="0 0 24 24">
+				<rect x="5" y="2" width="14" height="20" rx="3" />
+				<path d="M10 18.5h4" />
+			</symbol>
+			<symbol id="checklist" viewBox="0 0 24 24">
+				<path d="M8 5H5v16h14V5h-3m-7 9 2 2 4-5" />
+				<rect x="8" y="2" width="8" height="5" rx="2" />
+			</symbol>
+			<symbol id="layers" viewBox="0 0 24 24">
+				<path d="m2 7 10-5 10 5-10 5Zm0 5 10 5 10-5M2 17l10 5 10-5" />
+			</symbol>
+			<symbol id="storage" viewBox="0 0 24 24">
+				<ellipse cx="12" cy="5" rx="8" ry="3" />
+				<path d="M4 5v14a8 3 0 0 0 16 0V5M4 12a8 3 0 0 0 16 0" />
+			</symbol>
 		</svg>
 		<header>
 			<img src="logo.svg" alt="" />
@@ -54,25 +73,36 @@
 			<span class="tagline">uni-app / uni-app x 本地打包</span>
 			<button id="preferences">
 				<span id="health">正在检测环境</span>
-				<svg><use href="#settings" /></svg>
-				环境设置
+				<span class="settings-link">
+					<svg aria-hidden="true"><use href="#settings" /></svg>
+					环境设置
+				</span>
 			</button>
 		</header>
 		<main>
 			<section id="config">
-				<h1>
-					打包配置
-					<select id="platform" aria-label="打包平台">
-						<option value="android">Android</option>
-						<option value="ios">iOS</option>
-					</select>
-				</h1>
+				<div class="config-heading">
+					<h1>打包配置</h1>
+					<div class="platform">
+						<svg aria-hidden="true"><use href="#android" /></svg>
+						<svg aria-hidden="true"><use href="#phone" /></svg>
+						<select id="platform" aria-label="打包平台">
+							<option value="android">Android</option>
+							<option value="ios">iOS</option>
+						</select>
+					</div>
+				</div>
 				<form id="form">
 					<fieldset id="fields">
-						<label for="project">
-							项目目录
+						<div class="project-label">
+							<label for="project">项目目录</label>
 							<small id="metadata"></small>
-						</label>
+							<label id="recentRow" hidden>
+								<svg aria-hidden="true"><use href="#clock" /></svg>
+								最近项目
+								<select id="recentProjects" aria-label="最近使用的项目"></select>
+							</label>
+						</div>
 						<div class="picker">
 							<input
 								id="project"
@@ -80,19 +110,15 @@
 								required
 							/>
 						</div>
-						<div id="recentRow" class="recent-row" hidden>
-							<label for="recentProjects">最近使用</label>
-							<select id="recentProjects" aria-label="最近使用的项目">
-								<option value="">选择最近使用的项目</option>
-							</select>
-						</div>
 						<p id="projectType" class="hint"></p>
 						<fieldset id="classicFields" hidden disabled>
 							<button id="pluginCheck" type="button">
 								<span id="pluginSummary" role="status">正在检查原生插件…</span>
 								<span>
 									管理插件
-									<svg viewBox="0 0 24 24"><path d="m9 6 6 6-6 6" /></svg>
+									<svg aria-hidden="true" viewBox="0 0 24 24">
+										<path d="m9 6 6 6-6 6" />
+									</svg>
 								</span>
 							</button>
 							<div class="sdk-label">
@@ -116,7 +142,7 @@
 								aria-describedby="appkeyHint"
 							/>
 							<p id="appkeyHint" class="hint"></p>
-							<label class="online remember">
+							<label class="online">
 								<input id="rememberAppkey" type="checkbox" />
 								记住此项目的 AppKey
 							</label>
@@ -163,67 +189,57 @@
 							/>
 							<p id="bundleHint" class="hint" role="status" hidden></p>
 							<p class="hint">
-								使用钥匙串中与描述文件匹配的苹果签名证书，需包含私钥。开发或 Ad Hoc
-								包只能安装到描述文件登记的设备；App Store 包需通过 App Store Connect
-								分发。
+								钥匙串需有匹配的证书和私钥。开发或 Ad Hoc 包仅限已登记设备，App
+								Store 包通过 App Store Connect 分发。
 							</p>
 						</fieldset>
-						<div class="sdk-label">
-							<label for="pickIcon">
-								应用图标
-								<small>可选</small>
-							</label>
-							<button id="resetIcon" type="button" hidden>恢复项目图标</button>
+						<div class="build-options">
+							<fieldset>
+								<legend>打包类型</legend>
+								<div class="segment">
+									<label>
+										<input
+											type="radio"
+											name="packageMode"
+											id="release"
+											checked
+										/>
+										正式包
+									</label>
+									<label>
+										<input type="radio" name="packageMode" id="debugBase" />
+										自定义调试基座
+									</label>
+								</div>
+							</fieldset>
+							<fieldset id="androidSigning">
+								<legend>签名方式</legend>
+								<div class="segment">
+									<label>
+										<input type="radio" name="sign" id="test" checked />
+										测试签名
+									</label>
+									<label>
+										<input type="radio" name="sign" id="sign" />
+										自有签名
+									</label>
+								</div>
+							</fieldset>
 						</div>
-						<div id="icon">
-							<img id="iconPreview" alt="" hidden />
-							<svg id="iconPlaceholder" viewBox="0 0 24 24" aria-hidden="true">
-								<rect x="3" y="3" width="18" height="18" rx="4" />
-								<circle cx="9" cy="9" r="1.5" />
-								<path d="m4 18 5-5 3 3 4-5 5 5" />
-							</svg>
-							<span id="iconName"></span>
-							<small id="iconSource"></small>
-							<button id="pickIcon" type="button">选择</button>
-						</div>
-						<p id="iconHint" class="hint" role="status" hidden></p>
-						<label>打包类型</label>
-						<div class="segment">
-							<label>
-								<input type="radio" name="packageMode" id="release" checked />
-								正式包
-							</label>
-							<label>
-								<input type="radio" name="packageMode" id="debugBase" />
-								自定义调试基座
-							</label>
-						</div>
-						<p class="hint" id="baseHint" hidden></p>
-						<fieldset id="outputFields">
-							<label for="output">输出目录</label>
-							<div class="picker"><input id="output" required /></div>
-						</fieldset>
-						<fieldset id="androidSigning">
-							<label>签名方式</label>
-							<div class="segment">
-								<label>
-									<input type="radio" name="sign" id="test" checked />
-									测试签名
-								</label>
-								<label>
-									<input type="radio" name="sign" id="sign" />
-									自有签名
-								</label>
-							</div>
+						<fieldset id="signDetails">
 							<p id="signHint" class="hint" hidden></p>
 							<fieldset id="keys" hidden disabled>
-								<label for="store">签名文件</label>
-								<div class="picker">
-									<input id="store" placeholder="选择签名文件" required />
-								</div>
-								<label for="alias">密钥别名</label>
-								<input id="alias" required />
 								<div class="pair">
+									<div>
+										<label for="store">签名文件</label>
+										<div class="picker">
+											<input id="store" placeholder="选择签名文件" required />
+										</div>
+									</div>
+									<div>
+										<label for="alias">密钥别名</label>
+										<input id="alias" required />
+									</div>
 									<div>
 										<label for="storePassword">证书库密码</label>
 										<input
@@ -243,7 +259,7 @@
 										/>
 									</div>
 								</div>
-								<label class="online remember">
+								<label class="online">
 									<input id="rememberPasswords" type="checkbox" />
 									记住此签名的两个密码
 								</label>
@@ -258,34 +274,63 @@
 								允许 Gradle 联网下载依赖
 							</label>
 						</fieldset>
+						<div id="icon" role="group" aria-label="应用图标（可选）">
+							<img id="iconPreview" alt="" hidden />
+							<svg id="iconPlaceholder" viewBox="0 0 24 24" aria-hidden="true">
+								<rect x="3" y="3" width="18" height="18" rx="4" />
+								<circle cx="9" cy="9" r="1.5" />
+								<path d="m4 18 5-5 3 3 4-5 5 5" />
+							</svg>
+							<span id="iconName"></span>
+							<small id="iconSource"></small>
+							<button id="resetIcon" type="button" hidden>恢复项目图标</button>
+							<button id="pickIcon" aria-label="选择应用图标" type="button">
+								选择
+							</button>
+						</div>
+						<p id="iconHint" class="hint" role="status" hidden></p>
+						<fieldset id="outputFields">
+							<label for="output">输出目录</label>
+							<div class="picker" id="outputPicker">
+								<input id="output" required />
+							</div>
+							<p id="baseHint" class="hint" hidden></p>
+						</fieldset>
 					</fieldset>
-					<div id="actions">
-						<button id="preflight" type="button" disabled>打包前检查</button>
-						<button id="start" class="primary" disabled>
-							<svg><use href="#play" /></svg>
-							<span>开始打包</span>
-						</button>
-						<button id="stop" type="button" hidden>取消打包</button>
-					</div>
 				</form>
+				<div id="actions">
+					<button id="preflight" type="button" disabled>
+						<svg aria-hidden="true"><use href="#checklist" /></svg>
+						打包前检查
+					</button>
+					<button id="start" form="form" class="primary" disabled>
+						<svg aria-hidden="true"><use href="#play" /></svg>
+						<span>开始打包</span>
+					</button>
+					<button id="stop" type="button" hidden>取消打包</button>
+				</div>
 			</section>
 			<div class="right">
 				<section id="progress">
-					<h2>
-						构建进度
+					<div class="build-summary">
+						<h2>
+							<svg aria-hidden="true"><use href="#layers" /></svg>
+							构建进度
+						</h2>
+						<div id="status" role="status">
+							<span id="message">等待开始</span>
+						</div>
 						<time>
-							<svg><use href="#clock" /></svg>
+							<svg aria-hidden="true"><use href="#clock" /></svg>
 							<span id="timer">00:00</span>
 						</time>
-					</h2>
-					<div class="pipeline">
 						<img src="box.svg" alt="" />
-						<ol>
-							<li>导出项目资源</li>
-							<li>构建 Release APK</li>
-							<li>校验安装包</li>
-						</ol>
 					</div>
+					<ol>
+						<li>导出项目资源</li>
+						<li>构建 Release APK</li>
+						<li>校验安装包</li>
+					</ol>
 					<div id="download" hidden>
 						<span id="downloadName"></span>
 						<span id="downloadSize"></span>
@@ -294,37 +339,39 @@
 							aria-labelledby="downloadName downloadSize"
 						></progress>
 					</div>
-					<div id="status" role="status">
-						<span id="message">等待开始</span>
+					<div class="results">
 						<button id="openBuild" hidden>构建目录</button>
 						<button id="reveal" hidden>
-							<svg><use href="#folder" /></svg>
+							<svg aria-hidden="true"><use href="#folder" /></svg>
 							<span id="revealLabel">查看 APK</span>
 						</button>
 					</div>
 				</section>
 				<section class="console">
 					<h2>
-						<svg><use href="#terminal" /></svg>
+						<svg aria-hidden="true"><use href="#terminal" /></svg>
 						运行日志
-						<span id="feedback"></span>
+						<span id="feedback" role="status"></span>
 						<button type="button" id="copyLog" aria-label="复制日志" title="复制日志">
-							<svg><use href="#copy" /></svg>
+							<svg aria-hidden="true"><use href="#copy" /></svg>
 						</button>
 						<button type="button" id="clearLog" aria-label="清空日志" title="清空日志">
-							<svg><use href="#trash" /></svg>
+							<svg aria-hidden="true"><use href="#trash" /></svg>
 						</button>
 					</h2>
-					<pre id="log" tabindex="0"></pre>
+					<pre aria-label="运行日志" id="log" tabindex="0"></pre>
 				</section>
 			</div>
 		</main>
 		<dialog id="pluginDialog" aria-labelledby="pluginTitle">
 			<div class="plugin-heading">
-				<h2 id="pluginTitle">管理插件</h2>
+				<h2 id="pluginTitle">
+					<svg aria-hidden="true"><use href="#layers" /></svg>
+					管理插件
+				</h2>
 				<small id="pluginPlatform"></small>
 				<button id="refreshPlugins">
-					<svg viewBox="0 0 24 24">
+					<svg aria-hidden="true" viewBox="0 0 24 24">
 						<path
 							d="M20 10a8 8 0 0 0-14-3L4 10m0-6v6h6M4 14a8 8 0 0 0 14 3l2-3m0 6v-6h-6"
 						/>
@@ -335,7 +382,7 @@
 			<div id="pluginList">
 				<div class="blocked" id="nativeIssues" hidden>
 					<h3>
-						<svg><use href="#notice" /></svg>
+						<svg aria-hidden="true"><use href="#notice" /></svg>
 						<span id="nativeTitle"></span>
 					</h3>
 					<p id="nativeHint"></p>
@@ -343,7 +390,7 @@
 				</div>
 				<div class="warning" id="encryptedPlugins" hidden>
 					<h3>
-						<svg><use href="#notice" /></svg>
+						<svg aria-hidden="true"><use href="#notice" /></svg>
 						<span id="utsTitle"></span>
 					</h3>
 					<p>
@@ -354,7 +401,7 @@
 				</div>
 				<div id="pluginReady" hidden>
 					<h3>
-						<svg><use href="#checked" /></svg>
+						<svg aria-hidden="true"><use href="#checked" /></svg>
 						未发现阻断项
 					</h3>
 					<p id="readyHint"></p>
@@ -372,7 +419,7 @@
 					</div>
 					<button class="market">
 						插件市场
-						<svg><use href="#external" /></svg>
+						<svg aria-hidden="true"><use href="#external" /></svg>
 					</button>
 				</div>
 			</template>
@@ -383,7 +430,7 @@
 				</div>
 				<button id="openHx">
 					用 HBuilderX 打开项目
-					<svg><use href="#external" /></svg>
+					<svg aria-hidden="true"><use href="#external" /></svg>
 				</button>
 			</div>
 			<p id="pluginFeedback" role="status"></p>
@@ -398,8 +445,9 @@
 				<button id="closePlugins" class="primary">完成</button>
 			</div>
 		</dialog>
-		<dialog id="environment">
-			<h2>
+		<dialog id="environment" aria-labelledby="environmentTitle">
+			<h2 id="environmentTitle">
+				<svg aria-hidden="true"><use href="#settings" /></svg>
 				环境设置
 				<small id="version"></small>
 			</h2>
@@ -423,7 +471,10 @@
 			</form>
 		</dialog>
 		<dialog id="cacheDialog" aria-labelledby="cacheTitle">
-			<h2 id="cacheTitle">缓存管理</h2>
+			<h2 id="cacheTitle">
+				<svg aria-hidden="true"><use href="#storage" /></svg>
+				缓存管理
+			</h2>
 			<p id="cacheHome"></p>
 			<div id="cacheList" aria-live="polite"></div>
 			<p>按包名清理构建记录和归档。保留测试签名、插件、工具链和 Gradle 依赖。</p>

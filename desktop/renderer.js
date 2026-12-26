@@ -37,7 +37,8 @@ let ide = $('ide').value
 function updatePackageMode() {
 	const base = $('debugBase').checked
 	const ios = $('platform').value === 'ios'
-	$('outputFields').hidden = $('outputFields').disabled = base
+	$('outputFields').disabled = base
+	$('outputPicker').hidden = base
 	$('baseHint').hidden = !base
 	$('baseHint').textContent =
 		'仅供 HBuilderX 真机调试。将覆盖项目 unpackage/debug 下的同名基座。' +
@@ -214,7 +215,8 @@ function updatePlatform() {
 	$('allowMissingPlugins').checked = false
 	const ios = $('platform').value === 'ios'
 	$('iosFields').hidden = $('iosFields').disabled = !ios
-	for (const id of ['androidPackage', 'androidSigning']) $(id).hidden = $(id).disabled = ios
+	for (const id of ['androidPackage', 'androidSigning', 'signDetails'])
+		$(id).hidden = $(id).disabled = ios
 	$('revealLabel').textContent = ios ? '查看 IPA' : '查看 APK'
 	updatePackageMode()
 	$('environmentHint').textContent = ios
@@ -691,8 +693,9 @@ for (const picker of document.querySelectorAll('.picker')) {
 	const button = document.createElement('button')
 	button.type = 'button'
 	button.title =
-		field.id === 'ide' ? '选择开发工具' : '选择' + field.labels[0].firstChild.textContent
-	button.innerHTML = '<svg><use href="#folder"/></svg>'
+		field.id === 'ide' ? '选择开发工具' : '选择' + field.labels[0].firstChild.textContent.trim()
+	button.setAttribute('aria-label', button.title)
+	button.innerHTML = '<svg aria-hidden="true"><use href="#folder"/></svg>'
 	button.onclick = async () => {
 		const selected = await api.pick(field.id, field.value)
 		if (!selected || (selected === field.value && field.id !== 'profile')) return
@@ -825,8 +828,6 @@ $('form').onchange = ({ target }) => {
 	for (const [box, fields] of Object.entries(secrets))
 		if (id === box || ($(box).checked && fields.includes(id))) void saveSecret(box)
 }
-$('sign').onchange = () =>
-	requestAnimationFrame(() => ($('fields').scrollTop = $('fields').scrollHeight))
 $('preflight').onclick = () => run('check')
 $('stop').onclick = async () => {
 	$('stop').disabled = true
@@ -922,11 +923,13 @@ async function run(action) {
 	$('reveal').hidden = $('openBuild').hidden = true
 	$('start').disabled = $('fields').disabled = $('preferences').disabled = true
 	$('platform').disabled = true
-	$('preflight').hidden = true
+	if (!checking) {
+		$('preflight').hidden = true
+		$('start').querySelector('span').textContent = setup ? '正在准备环境…' : '正在打包…'
+	}
 	$('stop').disabled = false
 	$('stop').textContent = '取消' + task
 	visibleLog.data = ''
-	$('start').querySelector('span').textContent = setup ? '正在准备环境…' : '正在' + task + '…'
 	steps.forEach((item) => (item.className = ''))
 	status(setup ? '正在检查和安装工具链…' : '正在检查打包配置…', 'working')
 	const begin = Date.now()
@@ -940,6 +943,7 @@ async function run(action) {
 	const clock = setInterval(tick, 1000)
 	try {
 		await Promise.all(Object.keys(secrets).map(saveSecret))
+		if (checking) $('actions').classList.add('checking')
 		$('stop').hidden = false
 		const result = await api.run(action, values)
 		$('openBuild').hidden = !result.buildDir
@@ -959,7 +963,7 @@ async function run(action) {
 			status('已取消' + task)
 			log('\n已取消' + task + '。\n')
 		} else if (result.ok && checking) {
-			status('本地配置检查通过，详情见日志', 'success')
+			status('打包前检查通过', 'success')
 		} else if (result.ok) {
 			status(
 				setup
@@ -996,6 +1000,7 @@ async function run(action) {
 		clearInterval(clock)
 		taskOutput = ''
 		$('stop').hidden = true
+		$('actions').classList.remove('checking')
 		$('preflight').hidden = false
 		tick()
 		steps.forEach((item) => item.classList.remove('active'))
