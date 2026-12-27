@@ -7,7 +7,13 @@ import { dirname, join } from 'node:path'
 import AdmZip from 'adm-zip'
 import { prepareNative, verifyRegistration, vaporAndroidPlan } from '../native.mjs'
 import { resolveModules } from '../modules.mjs'
-import { readExport, projectInfo, verifyDebugBase, debugBasePath } from '../project.mjs'
+import {
+	readExport,
+	projectInfo,
+	verifyDebugBase,
+	debugBasePath,
+	vaporRuntimeManifest
+} from '../project.mjs'
 
 function fixture(t, distribute = {}) {
 	const project = mkdtempSync(join(tmpdir(), 'tao-packx 原生-'))
@@ -35,9 +41,9 @@ function fixture(t, distribute = {}) {
 	put(www + 'bytes/app.bytes', '')
 	const plugin = (id, name, data) =>
 		put(root + 'uni_modules/' + id + '/utssdk/app-android/' + name, data)
-	const plan = () => {
+	const plan = (source) => {
 		const { resources, manifest } = readExport(project, 0)
-		return prepareNative(project, resources, manifest, dir)
+		return prepareNative(project, resources, manifest, dir, false, source)
 	}
 	return { project, dir, put, plugin, plan }
 }
@@ -49,6 +55,25 @@ test('导出后立即列出缺少的 Vapor 入口和空字节码目录', (t) => 
 	rmSync(join(project, www, 'bytes/app.bytes'))
 	put(www + 'app-config.js.map', '{}')
 	assert.throws(() => readExport(project, 0), /app-config\.js.*bytes/)
+})
+
+test('Vapor 只从安装包移除构建配置，原始导出和运行参数保留', (t) => {
+	const { project, dir, plan } = fixture(t, { modules: { 'uni-clipboard': {} } })
+	assert.ok(plan().sdkFiles.includes('uni-clipboard-release.aar'))
+	assert.equal(
+		JSON.parse(readFileSync(join(dir, 'manifest.json')))['app-android'].distribute,
+		undefined
+	)
+	assert.ok(readExport(project, 0).manifest['app-android'].distribute.modules['uni-clipboard'])
+	const source = {
+		'app': { defaultAppTheme: 'auto', distribute: { key: 'PRIVATE' } },
+		'app-ios': { uniStatistics: { enable: true }, distribute: { modules: {} } }
+	}
+	assert.deepEqual(JSON.parse(vaporRuntimeManifest(source)), {
+		'app': { defaultAppTheme: 'auto' },
+		'app-ios': { uniStatistics: { enable: true } }
+	})
+	assert.equal(source.app.distribute.key, 'PRIVATE')
 })
 
 test('Android 默认包名只取决于 AppID，未导出的插件不参与构建', (t) => {
@@ -69,9 +94,33 @@ test('Android 默认包名只取决于 AppID，未导出的插件不参与构建
 	)
 })
 
+test('Vapor 按项目清单逐项覆盖导出值，插件和本地库不能改写指定的版本和架构', (t) => {
+	const { project, plan, plugin } = fixture(t, {
+		minSdkVersion: 23,
+		targetSdkVersion: 36,
+		abiFilters: ['arm64-v8a']
+	})
+	const android = { minSdkVersion: '21', targetSdkVersion: 32, abiFilters: ['armeabi-v7a'] }
+	const source = {
+		'app': { distribute: { android } },
+		'app-android': { distribute: { targetSdkVersion: '33' } }
+	}
+	for (const data of [vaporAndroidPlan(project, source), plan(source)]) {
+		assert.equal(data.minSdk, 21)
+		assert.equal(data.targetSdk, 33)
+		assert.deepEqual(data.abis, ['armeabi-v7a'])
+	}
+	plugin('demo', 'config.json', { minSdkVersion: 24 })
+	assert.throws(() => plan(source), /demo.*minSdkVersion 24.*manifest.json.*21/)
+	assert.equal(plan({}).minSdk, 24)
+	plugin('demo', 'config.json', { minSdkVersion: 21 })
+	android.abiFilters.push('arm64-v8a')
+	plugin('demo', 'libs/arm64-v8a/libdemo.so', 'test')
+	assert.throws(() => plan(source), /libdemo.so.*abiFilters.*armeabi-v7a/)
+})
+
 test('读取导出插件、模块依赖、注册、Maven、资源及清单，保留原始文件', (t) => {
 	const { plugin, plan, put, dir, project } = fixture(t, {
-		minSdkVersion: 24,
 		permissions: ['android.permission.CAMERA']
 	})
 	put('AndroidManifest.xml', '<manifest package="com.example"><application/></manifest>')
@@ -228,6 +277,14 @@ test('Vapor 定位别名、推送占位符和目标 SDK 在预检与构建中使
 		assert.equal(data.placeholders.PUSH_APPID, 'push-id')
 	}
 	assert.equal(vaporAndroidPlan(project, {}).targetSdk, 36)
+	assert.equal(vaporAndroidPlan(project, {}).minSdk, 23)
+	assert.throws(
+		() =>
+			vaporAndroidPlan(project, {
+				'app-android': { distribute: { abiFilters: 'arm64-v8a' } }
+			}),
+		/abiFilters/
+	)
 	assert.equal(
 		vaporAndroidPlan(project, { app: { distribute: { android: { targetSdkVersion: 34 } } } })
 			.targetSdk,

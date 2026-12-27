@@ -919,13 +919,16 @@ function showArtifact({ file, details, skipped }) {
 	$('artifactId').textContent = (android ? '包名' : 'Bundle ID') + '  ' + identifier
 	$('artifactMeta').textContent = [
 		'版本 ' + version + ' (' + code + ')',
-		debugBase ? '调试基座' : '正式包',
+		debugBase ? '调试基座' : '独立包',
 		method
 	].join(' · ')
 	$('artifactAbis').hidden = !abis?.length
 	$('artifactAbis').textContent = '架构  ' + abis?.join(' / ')
 	$('artifactPath').textContent = file.split(/[\\/]/).at(-1)
 	$('artifactPath').title = file
+	$('artifactReport').hidden = !details.release
+	$('artifactReport').textContent =
+		'发布前检查 · ' + details.release + '　同目录查看 .report.json'
 	$('artifactRisk').hidden = !skipped.length
 	$('artifactRisk').textContent = '风险包 · 已跳过 ' + skipped.join('、')
 	$('artifact').hidden = false
@@ -1078,7 +1081,9 @@ async function run(action) {
 							: '调试基座已生成，校验通过'
 						: result.skipped.length
 							? '风险包完成，基础校验通过'
-							: '打包完成，校验通过',
+							: result.details.release === '阻断'
+								? '打包完成，暂不可发布'
+								: '打包完成，校验通过',
 				'success'
 			)
 			if (!setup) {

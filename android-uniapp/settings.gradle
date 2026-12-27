@@ -17,7 +17,7 @@ dependencyResolutionManagement {
             content { includeGroup 'com.github.getActivity' }
         }
         plan.repositories.each { repo -> maven { url = uri(repo) } }
-        if (plan.push || plan.placeholders.GY_APP_ID) {
+        if (plan.push || plan.univerify) {
             maven {
                 url = uri('https://mvn.getui.com/nexus/content/repositories/releases')
                 content { includeGroup 'com.getui'; includeGroup 'com.zxid.sdk' }

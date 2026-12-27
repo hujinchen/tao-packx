@@ -12,6 +12,7 @@ import { DOMParser, XMLSerializer } from '@xmldom/xmldom'
 import AdmZip from 'adm-zip'
 import { parse } from 'jsonc-parser'
 import { resolveModules } from './modules.mjs'
+import { vaporRuntimeManifest } from './project.mjs'
 
 const android = 'http://schemas.android.com/apk/res/android'
 const tools = 'http://schemas.android.com/tools'
@@ -75,10 +76,10 @@ function declaresPhone(doc) {
 	)
 }
 
-export function manifestPermissions(main) {
+export function manifestPermissions(main, sources = {}) {
 	const app = main.getElementsByTagName('application')[0]
-	const permissionNames = new Set()
-	function permissions(list = []) {
+	const declarations = new Map()
+	function permissions(list = [], origin = 'manifest.json', override = false) {
 		for (const item of list) {
 			const value = item.trim()
 			const tag = value.startsWith('<')
@@ -106,9 +107,13 @@ export function manifestPermissions(main) {
 			)
 				throw new Error('无效的 Android 权限声明 ' + item)
 			const key = tag.tagName + ':' + name
-			if (!permissionNames.has(key))
-				main.documentElement.insertBefore(main.importNode(tag, true), app)
-			permissionNames.add(key)
+			const previous = declarations.get(key)
+			if (previous && !override) continue
+			if (previous) main.documentElement.removeChild(previous)
+			const node = main.importNode(tag, true)
+			main.documentElement.insertBefore(node, app)
+			declarations.set(key, node)
+			if (tag.tagName.startsWith('uses-permission')) sources[name] = origin
 		}
 	}
 	return permissions
@@ -121,22 +126,56 @@ function apiLevel(value, field) {
 	return value
 }
 
-export function androidSettings(config = {}) {
-	const plan = {
-		targetSdk: apiLevel(config.targetSdkVersion ?? 36, 'manifest.json targetSdkVersion'),
-		minSdk: 23,
-		abis: config.abiFilters?.length ? config.abiFilters : ['arm64-v8a', 'armeabi-v7a']
-	}
-	applyMinSdk(plan, config.minSdkVersion, 'manifest.json')
-	return plan
+function minimumSdk(value, id, targetSdk) {
+	const min = apiLevel(value, id + ' minSdkVersion')
+	if (min > targetSdk)
+		throw new Error(`${id} 要求的 minSdkVersion ${min} 超过 targetSdkVersion ${targetSdk}`)
+	return min
 }
 
-export function applyMinSdk(plan, value, id) {
-	if (value != null) plan.minSdk = Math.max(plan.minSdk, apiLevel(value, id + ' minSdkVersion'))
-	if (plan.minSdk > plan.targetSdk)
-		throw new Error(
-			id + ' 要求的 minSdkVersion ' + plan.minSdk + ' 超过 targetSdkVersion ' + plan.targetSdk
-		)
+const androidAbis = ['arm64-v8a', 'armeabi-v7a', 'x86_64', 'x86']
+
+export function androidSettings(config = {}, defaults = {}) {
+	const targetSdk = apiLevel(
+		config.targetSdkVersion ?? defaults.targetSdkVersion ?? 36,
+		'manifest.json targetSdkVersion'
+	)
+	const filters = config.abiFilters ?? defaults.abiFilters ?? []
+	if (!Array.isArray(filters) || filters.some((abi) => !androidAbis.includes(abi)))
+		throw new Error('manifest.json abiFilters 应为数组，可选值为 ' + androidAbis.join(', '))
+	return {
+		targetSdk,
+		minSdk: minimumSdk(
+			config.minSdkVersion ?? defaults.minSdkVersion ?? 21,
+			'manifest.json',
+			targetSdk
+		),
+		abis: filters.length ? [...new Set(filters)] : ['arm64-v8a', 'armeabi-v7a'],
+		explicitMinSdk: config.minSdkVersion != null,
+		explicitAbis: !!config.abiFilters?.length
+	}
+}
+
+export function applyAndroidRequirements(plan, { minSdkVersion, abis }, id) {
+	if (minSdkVersion != null) {
+		const min = minimumSdk(minSdkVersion, id, plan.targetSdk)
+		if (plan.explicitMinSdk && min > plan.minSdk)
+			throw new Error(
+				`${id} 要求的 minSdkVersion ${min} 高于 manifest.json 中的 ${plan.minSdk}`
+			)
+		plan.minSdk = Math.max(plan.minSdk, min)
+	}
+	if (abis == null) return
+	if (!Array.isArray(abis)) throw new Error(id + ' config.json abis 应为数组')
+	if (!abis.length) return
+	const selected = plan.abis.filter((abi) => abis.includes(abi))
+	if (plan.explicitAbis && selected.length !== plan.abis.length) {
+		const missing = plan.abis.filter((abi) => !abis.includes(abi))
+		throw new Error(id + ' 不支持 manifest.json 的 abiFilters 中的 ' + missing.join(', '))
+	}
+	if (!selected.length)
+		throw new Error(id + ' 与项目或其他插件没有共同 ABI，支持 ' + abis.join(', '))
+	plan.abis = selected
 }
 
 export function vaporAndroidPlan(
@@ -146,11 +185,7 @@ export function vaporAndroidPlan(
 ) {
 	const settings = { ...source.app?.distribute?.android, ...source['app-android']?.distribute }
 	const plan = {
-		...androidSettings({
-			...config,
-			minSdkVersion: settings.minSdkVersion ?? config.minSdkVersion,
-			targetSdkVersion: settings.targetSdkVersion ?? config.targetSdkVersion
-		}),
+		...androidSettings(settings, { ...config, minSdkVersion: config.minSdkVersion ?? 23 }),
 		...resolveModules(config.modules),
 		repositories: []
 	}
@@ -202,17 +237,10 @@ export function prepareNative(project, resources, manifest, dir, debugBase = fal
 	const soFiles = new Set()
 	const components = []
 	const jniDirs = new Set()
-	let selected = plan.abis
-	function restrict(supported, id) {
-		if (!supported?.length) return
-		selected = selected.filter((abi) => supported.includes(abi))
-		if (!selected.length)
-			throw new Error(id + ' 与项目或其他插件没有共同 ABI，支持 ' + supported.join(', '))
-	}
 	function localFiles(folder, id) {
 		const targets = new Map()
 		const addSO = (name, abi) => {
-			if (!/^(arm64-v8a|armeabi-v7a|x86_64|x86)$/.test(abi))
+			if (!androidAbis.includes(abi))
 				throw new Error(id + ' 请将 ' + name + ' 放入 libs/<ABI>/ 目录')
 			if (!targets.has(name)) targets.set(name, new Set())
 			targets.get(name).add(abi)
@@ -240,7 +268,8 @@ export function prepareNative(project, resources, manifest, dir, debugBase = fal
 				}
 			}
 		}
-		for (const [name, targetsForLib] of targets) restrict([...targetsForLib], id + '/' + name)
+		for (const [name, abis] of targets)
+			applyAndroidRequirements(plan, { abis: [...abis] }, id + '/' + name)
 	}
 
 	mkdirSync(dir, { recursive: true })
@@ -257,10 +286,14 @@ export function prepareNative(project, resources, manifest, dir, debugBase = fal
 		tag.setAttributeNS(android, 'android:value', value)
 		app.appendChild(tag)
 	}
-	const permissions = manifestPermissions(main)
+	plan.permissionSources = {}
+	const permissions = manifestPermissions(main, plan.permissionSources)
 	permissions(config.permissions)
 	if (debugBase)
-		permissions(['android.permission.INTERNET', 'android.permission.ACCESS_NETWORK_STATE'])
+		permissions(
+			['android.permission.INTERNET', 'android.permission.ACCESS_NETWORK_STATE'],
+			'调试基座'
+		)
 	let phoneState = false
 	const serializer = new XMLSerializer()
 	function manifestFile(path, out) {
@@ -286,7 +319,7 @@ export function prepareNative(project, resources, manifest, dir, debugBase = fal
 			throw new Error('无法识别导出的 Android 插件 ' + id)
 		const data = readConfig(join(folder, 'config.json'))
 		const gradle = data.project ?? {}
-		for (const key of ['dependencies', 'abis', 'components', 'permissions', 'repositories']) {
+		for (const key of ['dependencies', 'components', 'permissions', 'repositories']) {
 			if (data[key] != null && !Array.isArray(data[key]))
 				throw new Error(id + ' config.json ' + key + ' 应为数组')
 		}
@@ -301,10 +334,9 @@ export function prepareNative(project, resources, manifest, dir, debugBase = fal
 		for (const repo of [...(gradle.repositories ?? []), ...(data.repositories ?? [])]) {
 			addMavenRepository(repositories, repo, id)
 		}
-		applyMinSdk(plan, data.minSdkVersion, id)
-		restrict(data.abis, id)
+		applyAndroidRequirements(plan, data, id)
 		localFiles(folder, id)
-		permissions(data.permissions)
+		permissions(data.permissions, id)
 		if (data.hooksClass) plan.hooks.push(...[data.hooksClass].flat())
 		for (const component of data.components ?? []) {
 			const previous = components.find((c) => c.name === component.name)
@@ -373,9 +405,9 @@ export function prepareNative(project, resources, manifest, dir, debugBase = fal
 	if (!phoneState)
 		permissions(['<uses-permission android:name="' + phone + '" tools:node="remove"/>'])
 	writeFileSync(join(dir, 'AndroidManifest.xml'), serializer.serializeToString(main))
+	writeFileSync(join(dir, 'manifest.json'), vaporRuntimeManifest(manifest))
 	plan.hooks = [...new Set(plan.hooks)]
 	Object.assign(plan, {
-		abis: selected,
 		plugins,
 		components,
 		phoneState,
@@ -383,7 +415,7 @@ export function prepareNative(project, resources, manifest, dir, debugBase = fal
 		repositories: [...repositories],
 		libraries: [...libraries.values()],
 		jniDirs: [...jniDirs],
-		soFiles: [...soFiles].filter((path) => selected.includes(path.split('/')[0]))
+		soFiles: [...soFiles].filter((path) => plan.abis.includes(path.split('/')[0]))
 	})
 	writeFileSync(join(dir, 'native.json'), JSON.stringify(plan, null, 2))
 	return plan

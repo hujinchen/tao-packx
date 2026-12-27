@@ -9,6 +9,7 @@ extraResources:
       filter:
           - LICENSE
           - packx.mjs
+          - report.mjs
           - setup.mjs
           - platform.mjs
           - vapor-sdk.mjs

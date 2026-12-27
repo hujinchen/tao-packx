@@ -18,7 +18,7 @@ import plist from 'plist'
 import { run, exportApp } from './platform.mjs'
 import { execFile } from 'node:child_process'
 import { promisify } from 'node:util'
-import { verifyVaporResources, iosIconSlots } from './project.mjs'
+import { verifyVaporResources, vaporRuntimeManifest, iosIconSlots } from './project.mjs'
 import { readPlist, podDependencies, podfileConfig, mergePlist } from './ios/modules.mjs'
 import { writeProject } from './ios/xcode.mjs'
 
@@ -294,6 +294,12 @@ export function vaporIosPlan(project, distribute = {}, appid, info = {}, entitle
 		mergePlist(entitlements, readPlist(join(folder, 'UTS.entitlements')))
 	}
 	const plan = resolveIosModules(distribute.modules, info, entitlements, appid)
+	if (plan.selected.has('uni-media')) {
+		info.NSCameraUsageDescription ??= '用于拍摄照片或视频。'
+		info.NSMicrophoneUsageDescription ??= '用于录制视频时采集声音。'
+		info.NSPhotoLibraryUsageDescription ??= '用于从相册选择照片或视频。'
+		info.NSPhotoLibraryAddUsageDescription ??= '用于将照片或视频保存到相册。'
+	}
 	if (plan.selected.has('uni-location') && !info.NSLocationWhenInUseUsageDescription?.trim())
 		throw new Error(
 			'iOS 定位请在 Info.plist 或 privacyDescription 填写 NSLocationWhenInUseUsageDescription'
@@ -309,7 +315,6 @@ export function prepareIos(project, resources, manifest, sdk, dir, debugBase = f
 		'CFBundleVersion': String(manifest.version.code),
 		'UILaunchScreen': {},
 		'NSAppTransportSecurity': { NSAllowsArbitraryLoads: true },
-		'UIFileSharingEnabled': true,
 		'UISupportedInterfaceOrientations': ['UIInterfaceOrientationPortrait'],
 		'UIApplicationSceneManifest': {
 			UIApplicationSupportsMultipleScenes: false,
@@ -523,6 +528,7 @@ export function prepareIos(project, resources, manifest, sdk, dir, debugBase = f
 	const sdkApps = join(dir, 'uni-app-x/apps')
 	rmSync(join(dir, 'uni-app-x'), { recursive: true, force: true })
 	cpSync(resources, join(sdkApps, manifest.id), { recursive: true })
+	writeFileSync(join(sdkApps, manifest.id, 'www/manifest.json'), vaporRuntimeManifest(manifest))
 	appResources.push(join(dir, 'uni-app-x'))
 	if (Object.keys(privacy).length) {
 		writeFileSync(join(dir, 'PrivacyInfo.xcprivacy'), plist.build(privacy))
@@ -774,7 +780,15 @@ export async function buildIos({
 	)
 		throw new Error('IPA 的标识、版本或打包类型校验失败')
 	verifyVaporResources(join(binary, 'uni-app-x/apps', manifest.id, 'www'))
-	return { ipa, version: manifest.version }
+	return {
+		ipa,
+		binary,
+		version: manifest.version,
+		modules: plan.modules,
+		plugins: plan.plugins,
+		dir,
+		domains: readPlist(join(dir, 'App.entitlements'))['com.apple.developer.associated-domains']
+	}
 }
 
 export function archiveIos({ dir, profile, bundle, sign, xcode, hello, needsPods }) {
@@ -841,10 +855,14 @@ export function archiveIos({ dir, profile, bundle, sign, xcode, hello, needsPods
 	if (ipa.length !== 1) throw new Error('未找到本次唯一的 IPA 产物')
 	const unpacked = join(dir, 'verify')
 	rmSync(unpacked, { recursive: true, force: true })
-	run('ditto', ['-x', '-k', ipa[0], unpacked])
+	return { ipa: ipa[0], binary: verifyIosArchive(ipa[0], unpacked) }
+}
+
+export function verifyIosArchive(ipa, unpacked) {
+	run('ditto', ['-x', '-k', ipa, unpacked])
 	const apps = readdirSync(join(unpacked, 'Payload')).filter((p) => p.endsWith('.app'))
 	if (apps.length !== 1) throw new Error('IPA 主应用结构不正确')
 	const binary = join(unpacked, 'Payload', apps[0])
-	run('codesign', ['--verify', '--deep', '--strict', '--verbose=2', binary])
-	return { ipa: ipa[0], binary }
+	run('codesign', ['--verify', '--deep', '--strict', binary], capture)
+	return binary
 }

@@ -74,6 +74,29 @@ test('Vapor iOS 只注册选中的服务，共用微信回调并保留已有配�
 	assert.equal(pay.CFBundleURLTypes[0].CFBundleURLSchemes[0], 'alixUNI123')
 })
 
+test('Vapor iOS 按媒体模块补齐用途说明，保留自定义文案和文件共享设置', (t) => {
+	const dir = mkdtempSync(join(tmpdir(), 'packx-media-'))
+	t.after(() => rmSync(dir, { recursive: true, force: true }))
+	const info = {}
+	vaporIosPlan(dir, {}, 'demo', info)
+	assert.deepEqual(info, {})
+	vaporIosPlan(
+		dir,
+		{
+			modules: { 'uni-chooseMedia': {} },
+			privacyDescription: { NSCameraUsageDescription: '拍摄报销凭证' },
+			capabilities: { plists: { UIFileSharingEnabled: true } }
+		},
+		'demo',
+		info
+	)
+	assert.equal(info.NSCameraUsageDescription, '拍摄报销凭证')
+	assert.equal(info.UIFileSharingEnabled, true)
+	assert.ok(info.NSMicrophoneUsageDescription)
+	assert.ok(info.NSPhotoLibraryUsageDescription)
+	assert.ok(info.NSPhotoLibraryAddUsageDescription)
+})
+
 test('Vapor iOS 选点补齐地图与定位，预检识别项目 plist 和缺失的隐私用途', (t) => {
 	const dir = mkdtempSync(join(tmpdir(), 'packx-location-'))
 	t.after(() => rmSync(dir, { recursive: true, force: true }))

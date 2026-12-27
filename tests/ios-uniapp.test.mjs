@@ -271,3 +271,61 @@ test('普通 iOS 从本地读取 UniPush 配置，按描述文件写入推送环
 		'production'
 	)
 })
+
+test('普通 iOS 根据项目配置补回调、域名和一键登录，只复制插件运行资源', (t) => {
+	const weixin = { appid: 'wxDemo', UniversalLinks: 'https://example.com/pay/' }
+	const sdkConfigs = { oauth: { univerify: {} }, payment: { alipay: {}, weixin } }
+	const args = fixture(t, {
+		modules: { OAuth: {}, Payment: {} },
+		distribute: { sdkConfigs, ios: { urltypes: 'other,alix123' } }
+	})
+	write(join(args.project, 'nativeResources/android/manifestPlaceholders.json'), {
+		GY_APP_ID: 'local-login'
+	})
+	const www = join(args.resources, 'www')
+	for (const file of [
+		'readme.md',
+		'utssdk/app-ios/config.json',
+		'components/a.uvue',
+		'static/img.png',
+		'index.js'
+	])
+		write(join(www, 'uni_modules/demo', file), 'test')
+	const plan = prepareUniAppIos(args)
+	const app = dirname(plan.plistPath)
+	const info = plist.parse(readFileSync(plan.plistPath, 'utf8'))
+	assert.equal(info.DCloudConfig.univerify.appid, 'local-login')
+	assert.deepEqual(
+		info.CFBundleURLTypes.find((t) => t.CFBundleURLName === 'alixpay').CFBundleURLSchemes,
+		['alix123']
+	)
+	assert.equal(
+		info.CFBundleURLTypes.flatMap((t) => t.CFBundleURLSchemes).filter((s) => s === 'alix123')
+			.length,
+		1
+	)
+	assert.deepEqual(
+		plist.parse(readFileSync(plan.entitlementFile, 'utf8'))[
+			'com.apple.developer.associated-domains'
+		],
+		['applinks:example.com']
+	)
+	const copied = join(app, 'Pandora/apps', args.manifest.appid, 'www/uni_modules/demo')
+	assert.ok(existsSync(join(copied, 'static/img.png')) && existsSync(join(copied, 'index.js')))
+	for (const file of ['readme.md', 'utssdk/app-ios/config.json', 'components/a.uvue']) {
+		assert.ok(existsSync(join(www, 'uni_modules/demo', file)))
+		assert.equal(existsSync(join(copied, file)), false)
+	}
+	verifyUniAppIos(app, info, plan, args.bundle, args.appKey)
+	assert.throws(
+		() =>
+			verifyUniAppIos(app, { ...info, CFBundleURLTypes: [] }, plan, args.bundle, args.appKey),
+		/回调/
+	)
+	assert.throws(
+		() => verifyUniAppIos(app, { ...info, DCloudConfig: {} }, plan, args.bundle, args.appKey),
+		/一键登录/
+	)
+	sdkConfigs.payment.weixin.UniversalLinks = 'http://invalid.test'
+	assert.throws(() => prepareUniAppIos(args), /HTTPS/)
+})

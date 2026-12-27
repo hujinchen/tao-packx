@@ -6,7 +6,7 @@
 
 在桌面版切换到 iOS，选好项目后，再选择与证书、应用能力及分发方式匹配的描述文件。固定的 Bundle ID 会自动填入并锁定，优先于项目配置。使用通配符描述文件时，核对或填写符合范围的具体 ID，再点击「开始打包」。
 
-开发包和 Ad Hoc 包只能安装到描述文件登记的设备。App Store 包通过 App Store Connect 分发。 生成[自定义调试基座](desktop.md#生成自定义调试基座)时，请使用可安装到设备的签名，不能使用 App Store 描述文件。
+开发包和 Ad Hoc 包只能安装到描述文件登记的设备。App Store 包通过 App Store Connect 分发。桌面版选择「正式包」表示独立安装包，分发方式仍取决于描述文件。生成[自定义调试基座](desktop.md#生成自定义调试基座)时，请使用可安装到设备的签名，不能使用 App Store 描述文件。
 
 ## 命令行
 
@@ -39,12 +39,24 @@ node packx.mjs /path/to/project --platform ios \
 
 项目配置读取 `app-plus.distribute.ios` 下的 `bundleId` 或 `bundleid`。使用第三方原生插件前请先[预检插件](plugins.md)。
 
+从云打包切换时，请检查 `app-plus.distribute.sdkConfigs` 中已启用的服务。云端能生成安装包时，本地仍可能缺少以下配置。
+
+- **支付宝支付** 填写 `payment.alipay.scheme`，或填写支付宝开放平台的 `payment.alipay.appid` 按 [DCloud 的规则](https://nativesupport.dcloud.net.cn/AppDocs/usemodule/iOSModuleConfig/pay.html)生成回调。也可在 `Info.plist` 的 `CFBundleURLTypes` 中配置 `alixpay`，或使用 `ios.urltypes` 里唯一的 `alix` 加数字的回调。工具会检查冲突。
+- **一键登录** 优先读取 `oauth.univerify.appid`，其次读取 `Info.plist` 中的 `DCloudConfig.univerify.appid`，均未填时复用同项目 `nativeResources/android/manifestPlaceholders.json` 的 `GY_APP_ID`。请确认是当前应用的[一键登录离线 ID](https://nativesupport.dcloud.net.cn/AppDocs/usemodule/iOSModuleConfig/oauth.html)，推送 ID 不能代替它。
+- **微信登录、支付和分享** 多个微信服务共用一致的 `appid` 和 HTTPS `UniversalLinks`。工具会合并对应的 `applinks` 域名，检查描述文件和最终签名。网站关联文件与微信后台仍需自行配置。
+
+已有可信的同应用云包而源码没有支付宝配置时，在 Mac 的普通 iOS 打包或预检命令中加 `--alipay-from-ipa /path/to/cloud.ipa --bundle com.example.demo`。工具验签并核对 AppID 和 Bundle ID，只读取唯一的 `alixpay` 回调供本次使用，不回写项目，也不会导入云包里的插件、密钥或证书。
+
+普通 uni-app iOS 支持系统定位，第三方地图服务暂未适配。使用 UniPush 国内基础推送还需在 Apple 开发者账号配置 APNs 能力，并选择带推送能力的描述文件。
+
 [图标、目录和文件名](desktop.md#图标目录和文件名)
 
 ## Vapor 原生模块
 
-支持网络、图片选择与预览、音视频、相机、文件、WebView 等模块。工具会编译插件源码并接入自带的 Frameworks 和 Libs，合并项目根目录、`nativeResources/ios/` 和插件中的 `Info.plist`、`UTS.entitlements` 和 `PrivacyInfo.xcprivacy`。隐私用途说明和应用能力需要项目自行配置。
+支持网络、图片选择与预览、音视频、相机、文件、WebView 等模块。工具会编译插件源码并接入自带的 Frameworks 和 Libs，合并项目根目录、`nativeResources/ios/` 和插件中的 `Info.plist`、`UTS.entitlements` 和 `PrivacyInfo.xcprivacy`。
 
-默认最低系统版本为 iOS 15，插件要求更高时取最高值。Vapor 支持系统定位、微信登录/支付/分享和支付宝支付。微信配置放在 `app-ios.distribute.modules` 对应服务节点中，必须提供 `appid` 和 `universalLink`。支付宝需提供 `scheme` 或 `appid`。普通 uni-app iOS 支持系统定位、微信登录/支付/分享、支付宝支付和 UniPush 基础模块，推送还需在 Apple 开发者账号配置 APNs 能力。
+启用 `uni-media`（含 `uni-chooseMedia` 等引入的依赖）时，自动补齐相机、麦克风、相册读取和写入的中文用途说明。项目已有文案优先。发布前请在 `app-ios.distribute.privacyDescription` 或 `Info.plist` 中写明实际使用场景，按应用真实行为配置隐私清单。独立包默认关闭文件共享，可在 `Info.plist` 设置 `UIFileSharingEnabled`。调试基座始终开启。
 
-Vapor iOS 支持系统定位、腾讯定位和腾讯地图。腾讯服务使用项目模块配置中的 `uni-location.tencent`、`uni-getLocation.tencent` 或 `uni-map.tencent`，并填写腾讯位置服务 Key。普通 uni-app iOS 目前支持系统定位，第三方地图服务暂未适配。
+默认最低系统版本为 iOS 15，插件要求更高时取最高值。微信登录、支付和分享在 `app-ios.distribute.modules` 对应服务节点配置 `appid` 和 `universalLink`。支付宝支付建议明确填写回调 `scheme` 或 `appid`，并核对最终回调地址。
+
+Vapor iOS 支持系统定位、腾讯定位和腾讯地图。定位需在 `Info.plist` 或 `privacyDescription` 中填写 `NSLocationWhenInUseUsageDescription`。腾讯服务使用项目模块配置中的 `uni-location.tencent`、`uni-getLocation.tencent` 或 `uni-map.tencent`，并填写腾讯位置服务 Key。腾讯地图和声明了 Pod 依赖的插件还需要 CocoaPods。

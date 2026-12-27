@@ -158,6 +158,13 @@ function checkVersion(source, exported) {
 
 const requiredFiles = ['manifest.json', 'app-service.js', 'app-config.js']
 
+// distribute 只用于原生构建，不能把服务参数、签名配置等随 www 分发。
+export function vaporRuntimeManifest(manifest) {
+	const runtime = structuredClone(manifest)
+	for (const key of ['app', 'app-android', 'app-ios']) delete runtime[key]?.distribute
+	return JSON.stringify(runtime)
+}
+
 export function verifyVaporResources(www) {
 	const missing = requiredFiles.filter(
 		(name) => !statSync(join(www, name), { throwIfNoEntry: false })?.isFile()
@@ -299,6 +306,23 @@ export function uniAppSdk(path, target, version) {
 	if (detected.toLowerCase() !== version)
 		throw new Error('离线 SDK ' + detected + ' 与 HBuilderX ' + version + ' 不匹配')
 	return root
+}
+
+export function verifyAndroidSettings(badging, { minSdk, targetSdk, abis }) {
+	const min = badging.match(/^(?:minSdkVersion|sdkVersion):'(\d+)'/m)?.[1]
+	const target = badging.match(/^targetSdkVersion:'(\d+)'/m)?.[1]
+	if (Number(min) !== minSdk || Number(target) !== targetSdk)
+		throw new Error(
+			`APK 的 minSdkVersion/targetSdkVersion 为 ${min ?? '?'}/${target ?? '?'}，预期 ${minSdk}/${targetSdk}`
+		)
+	const actual =
+		badging
+			.match(/^native-code:(.*)$/m)?.[1]
+			.trim()
+			.replaceAll("'", '')
+			.split(/\s+/) ?? []
+	if (actual.length !== abis.length || abis.some((abi) => !actual.includes(abi)))
+		throw new Error(`APK 的 ABI 为 ${actual.join(', ')}，预期 ${abis.join(', ')}`)
 }
 
 export function verifyApk(badging, entries, manifest, packageName, native = {}) {

@@ -284,13 +284,18 @@ test('普通 Android 在预检时检查 SDK、离线插件依赖和 ABI', (t) =>
 		return previewUniAppPlugins(project, { source, platform: 'android' }).moduleIssues
 	}
 	assert.match(report()[0], /minSdkVersion/)
-	android.minSdkVersion = '23'
+	android.minSdkVersion = '21'
 	plugin.minSdkVersion = 35
 	assert.match(report()[0], /select.*targetSdkVersion/)
 	plugin.minSdkVersion = 26
+	assert.match(report()[0], /select.*minSdkVersion 26.*manifest.json.*21/)
+	delete android.minSdkVersion
 	plugin.abis = ['x86']
 	assert.match(report()[0], /select.*ABI/)
 	plugin.abis = ['arm64-v8a']
+	android.abiFilters = ['arm64-v8a', 'armeabi-v7a']
+	assert.match(report()[0], /select.*abiFilters.*armeabi-v7a/)
+	delete android.abiFilters
 	plugin.dependencies = ['bad dependency']
 	assert.match(report()[0], /select.*Maven/)
 	plugin.dependencies = [
@@ -301,6 +306,7 @@ test('普通 Android 在预检时检查 SDK、离线插件依赖和 ABI', (t) =>
 	plugin.repositories = ['https://repo.test']
 	assert.deepEqual(report(), [])
 	const { modulePlan } = inspectUniAppPlugins(project, { source, platform: 'android' })
+	assert.equal(modulePlan.settings.minSdk, 26)
 	assert.deepEqual(modulePlan.repositories, ['https://repo.test'])
 	assert.deepEqual(modulePlan.maven, [
 		{ coordinate: 'example:lib:1.0', excludes: [{ group: 'example', module: 'dup' }] }

@@ -15,14 +15,15 @@ npm start
 
 ## 代码入口
 
-| 目录或文件                                                                                    | 用途                                 |
-| --------------------------------------------------------------------------------------------- | ------------------------------------ |
-| [desktop](../desktop/)                                                                        | Electron 主进程、预加载脚本和界面    |
-| [setup.mjs](../setup.mjs)、[platform.mjs](../platform.mjs)、[vapor-sdk.mjs](../vapor-sdk.mjs) | 环境检查、资源导出和工具链安装       |
-| [packx.mjs](../packx.mjs)、[project.mjs](../project.mjs)                                      | 命令行参数、项目识别和构建流程       |
-| [android](../android/)、[android-uniapp](../android-uniapp/)                                  | Vapor 和普通 uni-app 的 Android 工程 |
-| [ios.mjs](../ios.mjs)、[ios](../ios/)                                                         | iOS 工程和签名                       |
-| [uniapp-plugins.mjs](../uniapp-plugins.mjs)                                                   | 普通 uni-app 原生插件预检和导入      |
+| 目录或文件                                                                                    | 用途                                           |
+| --------------------------------------------------------------------------------------------- | ---------------------------------------------- |
+| [desktop](../desktop/)                                                                        | Electron 主进程、预加载脚本和界面              |
+| [setup.mjs](../setup.mjs)、[platform.mjs](../platform.mjs)、[vapor-sdk.mjs](../vapor-sdk.mjs) | 环境检查、资源导出和工具链安装                 |
+| [packx.mjs](../packx.mjs)、[project.mjs](../project.mjs)                                      | 命令行参数、项目识别和构建流程                 |
+| [report.mjs](../report.mjs)                                                                   | 读取成品、追踪权限来源、比较云包和检查发布条件 |
+| [android](../android/)、[android-uniapp](../android-uniapp/)                                  | Vapor 和普通 uni-app 的 Android 工程           |
+| [ios.mjs](../ios.mjs)、[ios](../ios/)                                                         | iOS 工程和签名                                 |
+| [uniapp-plugins.mjs](../uniapp-plugins.mjs)                                                   | 普通 uni-app 原生插件预检和导入                |
 
 普通 uni-app 由 HBuilderX 导出 App 资源，参阅 [HBuilderX CLI 发布 App 资源](https://hx.dcloud.net.cn/cli/publish-app-appResource)。Vapor 可参阅 [HBuilder V 资源导出](https://doc.dcloud.net.cn/hbuilderv/cli/publish-app-appResource.html)、[Android 原生集成](https://doc.dcloud.net.cn/uni-app-x/native/use/android.html) 和 [iOS 原生集成](https://doc.dcloud.net.cn/uni-app-x/native/use/ios.html)。
 
@@ -34,6 +35,8 @@ npm test
 ```
 
 [CI](../.github/workflows/ci.yml) 在推送到 `master` 和向它提交或更新 PR 时，在 Windows 和 macOS 上分别使用 Node.js 24 运行这两项检查。Electron 测试需要图形桌面。涉及打包时，请另外验证对应平台的原生构建和真机启动、权限及第三方服务。
+
+升级 SDK 或调整原生模块时，按[云打包与本地打包对照](build-baseline.md)记录版本、样本条件和产物差异。未验证的功能单独列出。
 
 ## 构建桌面应用
 

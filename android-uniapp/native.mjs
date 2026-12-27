@@ -11,9 +11,9 @@ import { join, dirname, basename } from 'node:path'
 import { createHash } from 'node:crypto'
 import { DOMParser, XMLSerializer } from '@xmldom/xmldom'
 import AdmZip from 'adm-zip'
-import { inspectUniAppPlugins, pluginsForBuild } from '../uniapp-plugins.mjs'
+import { inspectUniAppPlugins, pluginsForBuild, pluginSourceFiles } from '../uniapp-plugins.mjs'
 import { projectManifest } from '../project.mjs'
-import { files, manifestPermissions } from '../native.mjs'
+import { applyAndroidRequirements, files, manifestPermissions } from '../native.mjs'
 import { androidModules } from './modules.mjs'
 
 const android = 'http://schemas.android.com/apk/res/android'
@@ -81,13 +81,15 @@ export function prepareUniAndroid({
 		parent.appendChild(node)
 		return node
 	}
-	const permissions = manifestPermissions(main)
+	const permissionSources = {}
+	const permissions = manifestPermissions(main, permissionSources)
 	permissions(config.permissions)
-	if (debugBase)
-		permissions(['android.permission.INTERNET', 'android.permission.ACCESS_NETWORK_STATE'])
 	const plan = {
 		debugBase,
 		push: !!plus.modules?.Push,
+		univerify: !!modulePlan.services.oauth?.some(([name]) => name === 'univerify'),
+		permissionSources,
+		excludedResources: resources ? pluginSourceFiles(join(resources, 'www')) : [],
 		...modulePlan.settings,
 		plugins: plugins.map(({ id }) => ({ id })),
 		uts: [],
@@ -113,7 +115,8 @@ export function prepareUniAndroid({
 		plan,
 		uts
 	})
-	writeFileSync(propertiesPath, serialize(properties))
+	const registrationXml = serialize(properties)
+	writeFileSync(propertiesPath, registrationXml)
 	if (plan.push) {
 		const entry = main.getElementsByTagName('activity')[0]
 		const filter = application('intent-filter', {}, entry)
@@ -130,7 +133,7 @@ export function prepareUniAndroid({
 		for (const scheme of config.schemes.split(','))
 			application('data', { scheme: scheme.trim() }, filter)
 	}
-	function mergeManifest(path) {
+	function mergeManifest(path, origin, override = false) {
 		if (!existsSync(path)) return
 		const overlay = load(path)
 		for (const element of overlay.documentElement.childNodes) {
@@ -144,19 +147,19 @@ export function prepareUniAndroid({
 				element.tagName.startsWith('uses-permission') ||
 				element.tagName === 'uses-feature'
 			)
-				permissions([serialize(element)])
+				permissions([serialize(element)], origin, override)
 			else if (element.tagName !== 'uses-sdk')
 				main.documentElement.insertBefore(main.importNode(element, true), applicationNode)
 		}
 	}
 	libs.push(...files(nativeDir).filter((p) => /\.(so|aar|jar)$/i.test(p)))
 	const registrations = []
-	for (const { bundle, config: params } of plugins) {
+	for (const { id, bundle, config: params } of plugins) {
 		const { platformDir, config: cfg, libraries } = bundle
-		permissions(cfg.permissions)
+		permissions(cfg.permissions, id)
 		libs.push(...libraries)
 		plan.resourceDirs.push(platformDir)
-		mergeManifest(join(platformDir, 'AndroidManifest.xml'))
+		mergeManifest(join(platformDir, 'AndroidManifest.xml'), id)
 		for (const [key, spec] of Object.entries(cfg.parameters ?? {})) {
 			if (params[key] == null) continue
 			if (spec.placeholder) plan.placeholders[spec.placeholder] = params[key]
@@ -174,8 +177,17 @@ export function prepareUniAndroid({
 		join(dir, 'assets/dcloud_uniplugins.json'),
 		JSON.stringify({ nativePlugins: registrations })
 	)
+	// 只排除已知 SDK 附带且未被项目或插件请求的权限。带 selector 的删除节点在 AGP 8.12 会留在成品中。
+	const implicit = new Set()
+	if (libs.some((path) => basename(path) === 'msa_mdid_1.0.13.aar'))
+		implicit.add('android.permission.READ_PHONE_STATE')
+	if (plan.univerify) implicit.add('android.permission.MODIFY_PHONE_STATE')
+	function preserveRequests(doc) {
+		for (const node of doc.getElementsByTagName('uses-permission'))
+			implicit.delete(node.getAttributeNS(android, 'name'))
+	}
 	for (const { name: id, platformDir: folder, config: cfg, libraries, sources } of uts) {
-		permissions(cfg.permissions)
+		permissions(cfg.permissions, id)
 		libs.push(...libraries)
 		if (cfg.hooksClass) plan.hooks.push(...[cfg.hooksClass].flat())
 		plan.components.push(...(cfg.components ?? []))
@@ -183,6 +195,7 @@ export function prepareUniAndroid({
 		mkdirSync(dest, { recursive: true })
 		const path = join(folder, 'AndroidManifest.xml')
 		const library = existsSync(path) ? load(path) : xml('<manifest/>')
+		preserveRequests(library)
 		const namespace =
 			library.documentElement.getAttribute('package') ||
 			readFileSync(
@@ -196,9 +209,12 @@ export function prepareUniAndroid({
 		plan.uts.push({ id, folder, namespace })
 		plan.plugins.push({ id })
 	}
-	mergeManifest(join(nativeDir, 'AndroidManifest.xml'))
-	mergeManifest(join(project, 'AndroidManifest.xml'))
-	writeFileSync(join(dir, 'AndroidManifest.xml'), serialize(main))
+	mergeManifest(
+		join(nativeDir, 'AndroidManifest.xml'),
+		'nativeResources/android/AndroidManifest.xml',
+		true
+	)
+	mergeManifest(join(project, 'AndroidManifest.xml'), 'AndroidManifest.xml', true)
 	const binaries = new Map()
 	const so = new Map()
 	function addSO(abi, name) {
@@ -216,21 +232,31 @@ export function prepareUniAndroid({
 		const sha = createHash('sha256').update(data).digest('hex')
 		if (binaries.has(sha)) continue
 		binaries.set(sha, path)
-		if (path.endsWith('.aar'))
-			for (const { entryName } of new AdmZip(data).getEntries()) {
+		if (path.endsWith('.aar')) {
+			const aar = new AdmZip(data)
+			const text = aar.readAsText('AndroidManifest.xml')
+			if (basename(path) !== 'msa_mdid_1.0.13.aar' && text.includes('PHONE_STATE'))
+				preserveRequests(xml(text))
+			for (const { entryName } of aar.getEntries()) {
 				const match = entryName.match(/^jni\/([^/]+)\/([^/]+\.so)$/)
 				if (match) addSO(match[1], match[2])
 			}
+		}
 	}
-	for (const [name, abis] of so) {
-		plan.abis = plan.abis.filter((abi) => abis.has(abi))
-		if (!plan.abis.length) throw new Error(name + ' 与应用或插件没有共同 ABI')
-	}
-	if (!plan.abis.length) throw new Error('插件与应用没有共同 ABI')
+	preserveRequests(main)
+	plan.excludedPermissions = [...implicit]
+	for (const name of implicit)
+		permissions(
+			[`<uses-permission android:name="${name}" tools:node="remove"/>`],
+			'SDK 默认排除'
+		)
+	writeFileSync(join(dir, 'AndroidManifest.xml'), serialize(main))
+	for (const [name, abis] of so) applyAndroidRequirements(plan, { abis: [...abis] }, name)
 	plan.soFiles = plan.abis.flatMap((abi) => [...so.keys()].map((name) => abi + '/' + name))
 	plan.libraries = [...binaries.values()]
 	plan.maven = [...new Set(plan.maven)]
 	writeFileSync(join(dir, 'native.json'), JSON.stringify(plan))
+	plan.registrationXml = registrationXml
 	plan.skippedPlugins = skipped
 	return plan
 }
@@ -276,6 +302,12 @@ export function verifyUniApk({
 			'普通 uni-app APK 校验失败，请检查包名、版本、AppKey、启动 Activity、ABI 和资源'
 		)
 	const actual = JSON.parse(zip.readAsText(base + 'manifest.json'))
+	if (zip.readAsText('assets/data/dcloud_properties.xml') !== native.registrationXml)
+		throw new Error('APK 模块注册与本次生成的 dcloud_properties.xml 不一致')
+	if (native.excludedResources.some((path) => zip.getEntry(base + path)))
+		throw new Error('APK 仍含插件开发文件，请检查资源合并')
+	for (const name of native.excludedPermissions)
+		if (badging.includes(`name='${name}'`)) throw new Error('APK 仍含已排除权限 ' + name)
 	const control = xml(zip.readAsText('assets/data/dcloud_control.xml'))
 	for (const attr of ['debug', 'syncDebug']) {
 		if ((control.documentElement.getAttribute(attr) === 'true') !== debugBase)
@@ -289,10 +321,12 @@ export function verifyUniApk({
 	)
 		throw new Error('APK 中的 AppID、版本或 dcloud_control.xml 与导出资源不一致')
 	const registered = JSON.parse(zip.readAsText('assets/dcloud_uniplugins.json')).nativePlugins
-	const classes = new Set(['io.dcloud.PandoraEntry', 'io.dcloud.PandoraEntryActivity'])
+	const classes = new Set([
+		'io.dcloud.PandoraEntry',
+		'io.dcloud.PandoraEntryActivity',
+		...native.featureClasses
+	])
 	if (native.push) {
-		classes.add('io.dcloud.feature.aps.APSFeatureImpl')
-		classes.add('io.dcloud.feature.unipush.GTPushService')
 		classes.add('com.igexin.sdk.PushManager')
 	}
 	if (debugBase) classes.add('io.dcloud.debug.WebSocketService')

@@ -3,18 +3,46 @@ import {
 	cpSync,
 	existsSync,
 	mkdirSync,
+	mkdtempSync,
 	readdirSync,
 	readFileSync,
 	rmSync,
 	writeFileSync
 } from 'node:fs'
 import { basename, dirname, join, relative, resolve, sep } from 'node:path'
+import { tmpdir } from 'node:os'
 import { pathToFileURL } from 'node:url'
 import { DOMParser, XMLSerializer } from '@xmldom/xmldom'
 import plist from 'plist'
 import { readPlist, mergePlist, podfileConfig } from './modules.mjs'
-import { inspectUniAppPlugins, pluginsForBuild } from '../uniapp-plugins.mjs'
-import { archiveIos, writeAppIcons } from '../ios.mjs'
+import { inspectUniAppPlugins, pluginsForBuild, pluginSourceFiles } from '../uniapp-plugins.mjs'
+import { archiveIos, verifyIosArchive, writeAppIcons } from '../ios.mjs'
+
+export function alipayFromIpa(file, appid, bundle) {
+	if (process.platform !== 'darwin') throw new Error('读取参考 IPA 需要 macOS')
+	if (!/^[\w-][\w.-]*$/.test(appid ?? '')) throw new Error('请填写有效的项目 AppID')
+	if (!bundle) throw new Error('请用 --bundle 指定参考 IPA 的 Bundle ID')
+	const dir = mkdtempSync(join(tmpdir(), 'packx-alipay-'))
+	try {
+		const app = verifyIosArchive(resolve(file), dir)
+		const info = readPlist(join(app, 'Info.plist'))
+		const manifest = join(app, 'Pandora/apps', appid, 'www/manifest.json')
+		if (
+			info.CFBundleIdentifier !== bundle ||
+			!existsSync(manifest) ||
+			JSON.parse(readFileSync(manifest, 'utf8')).id !== appid
+		)
+			throw new Error('参考 IPA 的 Bundle ID 或 AppID 与当前项目不一致')
+		const schemes = info.CFBundleURLTypes?.filter(
+			(t) => t.CFBundleURLName === 'alixpay'
+		).flatMap((t) => t.CFBundleURLSchemes)
+		if (schemes?.length !== 1 || !schemes[0])
+			throw new Error('参考 IPA 中没有唯一的 alixpay 回调 Scheme')
+		return schemes[0]
+	} finally {
+		rmSync(dir, { recursive: true, force: true })
+	}
+}
 
 function files(dir, name) {
 	return readdirSync(dir, { recursive: true, withFileTypes: true })
@@ -184,7 +212,12 @@ export function prepareUniAppIos({
 	if (!existsSync(pandora)) throw new Error('未找到 HBuilder-Hello 中的 Pandora 目录')
 	const apps = join(pandora, 'apps')
 	rmSync(apps, { recursive: true, force: true })
-	cpSync(join(resources, 'www'), join(apps, exported.id, 'www'), { recursive: true })
+	const www = join(resources, 'www')
+	const excluded = new Set(pluginSourceFiles(www).map((file) => join(www, file)))
+	cpSync(www, join(apps, exported.id, 'www'), {
+		recursive: true,
+		filter: (file) => !excluded.has(file)
+	})
 	if (icons?.preview) {
 		const catalogs = files(hello, /^Contents\.json$/).filter(
 			(p) => basename(dirname(p)) === 'AppIcon.appiconset'
@@ -198,24 +231,21 @@ export function prepareUniAppIos({
 	const info = readPlist(plistPath)
 	const entitlementFile = fileFor('CODE_SIGN_ENTITLEMENTS') || join(hello, 'PackX.entitlements')
 	const entitlements = readPlist(entitlementFile)
-	mergePlist(entitlements, ios.capabilities?.entitlements ?? {})
+	const { names, values, urlTypes } = plugins.modulePlan
+	mergePlist(entitlements, plugins.modulePlan.entitlements)
 	if (ios.urlschemewhitelist)
 		mergePlist(info, {
 			LSApplicationQueriesSchemes: ios.urlschemewhitelist.split(',').map((v) => v.trim())
 		})
-	if (ios.urltypes)
+	if (urlTypes.length)
 		mergePlist(info, {
 			CFBundleURLTypes: [
 				{
 					CFBundleURLName: bundle,
-					CFBundleURLSchemes: ios.urltypes.split(',').map((v) => v.trim())
+					CFBundleURLSchemes: urlTypes
 				}
 			]
 		})
-	for (const path of [project, join(project, 'nativeResources/ios')]) {
-		mergePlist(entitlements, readPlist(join(path, 'UTS.entitlements')))
-	}
-	const { names, values } = plugins.modulePlan
 	mergePlist(info, plugins.modulePlan.info)
 	const localPods = []
 	const sources = new Set()
@@ -311,6 +341,25 @@ export function verifyUniAppIos(app, info, plan, bundle, appKey) {
 		)
 	)
 		throw new Error('IPA 的 UniPush 配置与项目不匹配')
+	const { values, info: expected } = plugins.modulePlan
+	if (
+		values.oauth_univerify &&
+		info.DCloudConfig?.univerify?.appid !== values.oauth_univerify.appid
+	)
+		throw new Error('IPA 的一键登录应用 ID 与项目不匹配')
+	const usesWeixin = Object.keys(values).some((key) => key.endsWith('_wechat'))
+	for (const [name, scheme] of [
+		['alixpay', values.payment_alipay?.scheme],
+		['weixin', usesWeixin && expected.weixin.appid]
+	]) {
+		if (
+			scheme &&
+			!info.CFBundleURLTypes?.some(
+				(item) => item.CFBundleURLName === name && item.CFBundleURLSchemes?.includes(scheme)
+			)
+		)
+			throw new Error('IPA 缺少匹配的 ' + name + ' 回调 Scheme')
+	}
 	if (plugins.nativePlugins.length) {
 		const entries = (info.dcloud_uniplugins ?? []).flatMap((entry) => entry.plugins)
 		const binaries = [join(app, info.CFBundleExecutable)]
@@ -380,5 +429,17 @@ app_project.save
 	)
 	const { ipa, binary } = archiveIos({ dir, profile, bundle, sign, hello })
 	verifyUniAppIos(binary, readPlist(join(binary, 'Info.plist')), plan, bundle, appKey)
-	return { ipa, version: exported.version, skipped: plan.plugins.skipped }
+	return {
+		ipa,
+		binary,
+		dir: hello,
+		version: exported.version,
+		skipped: plan.plugins.skipped,
+		domains: readPlist(plan.entitlementFile)['com.apple.developer.associated-domains'],
+		modules: plan.plugins.modulePlan.names,
+		plugins: [
+			...plan.plugins.nativePlugins.map((p) => p.id),
+			...plan.plugins.nativeUniModules.map((p) => p.name)
+		]
+	}
 }

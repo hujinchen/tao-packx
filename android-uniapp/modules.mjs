@@ -4,7 +4,7 @@ import { join } from 'node:path'
 import {
 	addMavenRepository,
 	androidSettings,
-	applyMinSdk,
+	applyAndroidRequirements,
 	coordinate,
 	readConfig
 } from '../native.mjs'
@@ -36,11 +36,7 @@ export function androidModulePlan(project, plus, plugins, uts) {
 		...plugins.filter((p) => p.bundle).map((p) => ({ id: p.id, config: p.bundle.config })),
 		...uts.filter((p) => !p.issue).map((p) => ({ id: p.name, config: p.config }))
 	]) {
-		applyMinSdk(settings, config.minSdkVersion, id)
-		if (config.abis?.length) {
-			settings.abis = settings.abis.filter((abi) => config.abis.includes(abi))
-			if (!settings.abis.length) throw new Error(id + ' 与应用或其他插件没有共同 ABI')
-		}
+		applyAndroidRequirements(settings, config, id)
 		for (const repo of config.repositories ?? []) addMavenRepository(repositories, repo, id)
 		for (const dep of config.dependencies ?? []) {
 			// 仅解析公开仓库坐标和 exclude 声明，不执行插件提供的 Gradle 脚本。
@@ -171,7 +167,7 @@ export function androidModules({
 		'lib.5plus.base-release',
 		'android-gif-drawable',
 		'uniapp-v8-release',
-		'oaid_sdk',
+		available.includes('msa_mdid_1.0.13.aar') ? 'msa_mdid_1.0.13' : 'oaid_sdk',
 		'install-apk-release',
 		'breakpad-build-release'
 	])
@@ -183,6 +179,24 @@ export function androidModules({
 	const modules = plus.modules ?? {}
 	const features = properties.getElementsByTagName('features')[0]
 	if (!features) throw new Error('SDK 的 dcloud_properties.xml 缺少 features')
+	// 仅继承基础库的注册，服务商、扩展功能和启动服务由本次构建重新生成。
+	const core = new Set(
+		'Console Device File Proximity Storage Cache Invocation Navigator NativeUI UI Gallery Downloader Uploader Zip Audio Runtime XMLHttpRequest Accelerometer Orientation NativeObj Geolocation'.split(
+			' '
+		)
+	)
+	for (const item of [...features.getElementsByTagName('feature')]) {
+		const name = item.getAttribute('name')
+		if (!core.delete(name)) features.removeChild(item)
+		else
+			for (const child of [...item.getElementsByTagName('module')]) {
+				if (name !== 'UI' || child.getAttribute('name') !== 'Navigator')
+					item.removeChild(child)
+			}
+	}
+	for (const service of [...properties.getElementsByTagName('service')])
+		service.parentNode.removeChild(service)
+	plan.featureClasses = []
 	function register(parent, tag, name, value) {
 		let item = [...parent.getElementsByTagName(tag)].find(
 			(e) => e.getAttribute('name') === name
@@ -193,18 +207,25 @@ export function androidModules({
 			parent.appendChild(item)
 		}
 		item.setAttribute('value', value)
+		plan.featureClasses.push(value)
 		return item
 	}
 	const wxCallbacks = {}
-	const allow = (...items) => permissions(items.map((p) => 'android.permission.' + p))
-	allow('INTERNET', 'ACCESS_NETWORK_STATE')
+	permissions(
+		['android.permission.INTERNET', 'android.permission.ACCESS_NETWORK_STATE'],
+		'5+ 基础库'
+	)
 	for (const name of Object.keys(modules)) {
+		const allow = (...items) =>
+			permissions(
+				items.map((p) => 'android.permission.' + p),
+				name
+			)
 		if (name === 'Push') {
 			include('aps-release')
 			include('aps-unipush-release')
 			const impl = 'io.dcloud.feature.aps.APSFeatureImpl'
 			const push = register(features, 'feature', 'Push', impl)
-			for (const old of [...push.getElementsByTagName('module')]) push.removeChild(old)
 			register(push, 'module', 'unipush', 'io.dcloud.feature.unipush.GTPushService')
 			let services = properties.getElementsByTagName('services')[0]
 			if (!services)
@@ -234,7 +255,10 @@ export function androidModules({
 				'APSecuritySDK-deepSec'
 			])
 				include(lib)
-			plan.maven.push('com.aliyun.dpa:oss-android-sdk:+', 'com.squareup.okio:okio:1.14.0')
+			plan.maven.push(
+				'com.aliyun.dpa:oss-android-sdk:2.9.21',
+				'com.squareup.okio:okio:1.14.0'
+			)
 			allow('CAMERA')
 			continue
 		}

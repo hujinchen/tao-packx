@@ -3,7 +3,7 @@ import assert from 'node:assert/strict'
 import { mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { projectInfo, verifyApk, validatePackage } from '../project.mjs'
+import { projectInfo, verifyAndroidSettings, verifyApk, validatePackage } from '../project.mjs'
 
 test('按平台选择可用的应用图标，跳过缺失文件和非应用图标', (t) => {
 	const dir = mkdtempSync(join(tmpdir(), 'packx-icons-'))
@@ -59,6 +59,16 @@ test('包名限制为合法的分段标识符', () => {
 	validatePackage(name)
 	for (const bad of ['demo', 'a..b', 'a.3foo', '../../a', 'a.b;echo', '', undefined])
 		assert.throws(() => validatePackage(bad))
+})
+test('APK 最低版本、目标版本和架构须与构建配置一致，架构顺序可以不同', () => {
+	const plan = { minSdk: 21, targetSdk: 33, abis: ['armeabi-v7a', 'arm64-v8a'] }
+	const badge =
+		"minSdkVersion:'21'\ntargetSdkVersion:'33'\nnative-code: 'arm64-v8a' 'armeabi-v7a'"
+	verifyAndroidSettings(badge, plan)
+	verifyAndroidSettings(badge.replace('minSdkVersion', 'sdkVersion'), plan)
+	assert.throws(() => verifyAndroidSettings(badge.replace('21', '23'), plan), /minSdkVersion/)
+	assert.throws(() => verifyAndroidSettings(badge.replace('33', '36'), plan), /targetSdkVersion/)
+	assert.throws(() => verifyAndroidSettings(badge.replace('arm64-v8a', 'x86'), plan), /ABI/)
 })
 test('匹配发行入口、资源和两种 ABI', () => verifyApk(info, entries, manifest, name))
 test('Vapor APK 逐行校验真实文件、字节码和版本名', () => {

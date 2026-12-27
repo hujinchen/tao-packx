@@ -44,22 +44,38 @@ node packx.mjs "D:\App\demo" --sdk "D:\DCloud\Android-SDK" --online
 
 ## Android 版本设置
 
-两类项目都用 API 36 编译。`targetSdkVersion` 默认 36，不能高于 36 或低于项目与插件实际要求的最低版本。工具的最低版本从 API 23 起。打包后会核对 APK 内的目标版本。
+在项目的 `manifest.json` 里配置最低版本 `minSdkVersion`、目标版本 `targetSdkVersion` 和设备架构 `abiFilters`。例如普通 uni-app 项目填写最低版本 21，打包时会保留 21。两类项目都用 API 36 编译，目标版本不能低于最低版本或高于 36。
 
-- 普通 uni-app 在 `app-plus.distribute.android` 下配置 `minSdkVersion` 和 `targetSdkVersion`。
-- Vapor 优先读取 `app-android.distribute`，未填写的版本项沿用 `app.distribute.android`。
+- 普通 uni-app 读取 `app-plus.distribute.android`。未填最低版本时，按 [DCloud 的说明](https://uniapp.dcloud.net.cn/tutorial/app-android-minsdkversion.html)从 21 起。
+- Vapor 优先读取 `app-android.distribute`，缺少的字段依次取自 `app.distribute.android` 和本次导出的配置。[Vapor 默认最低版本](https://doc.dcloud.net.cn/uni-app-x/collocation/manifest-android.html#minsdkversion)为 23。
+
+项目明确指定的最低版本或架构与依赖冲突时，打包会停止并提示冲突项。比如 Vapor 5.39 的基础库要求最低版本 23，项目填 21 时需要先解决兼容性问题。未指定最低版本时，会考虑插件声明的最低版本要求。
+
+缺少目标版本和架构配置时，Tao PackX 沿用目标版本 36 和 `arm64-v8a`、`armeabi-v7a` 两种架构作为候选，架构按依赖支持范围取交集。请在构建日志里核对 `minSdk`、`targetSdk` 和 `ABI`。打包完成后，工具会校验 APK 内的这三项，再交付文件。
+
+## 普通 uni-app 模块和权限
+
+普通项目保留 SDK 基础功能，按 `app-plus.modules` 和当前平台的 `sdkConfigs` 生成扩展注册。仅填写一键登录占位符不会引入个验 SDK。打包后会核对注册文件和所选功能的类。MP3 录音依赖随 `Record` 加入。
+
+查看[构建报告](build-baseline.md)中的 `permissionSources`，可以找出成品权限对应的项目配置、模块或原生库。项目根目录的 `AndroidManifest.xml` 优先于 `nativeResources/android/AndroidManifest.xml` 和自动声明。需要移除权限时使用[原生清单的移除指令](https://uniapp.dcloud.net.cn/tutorial/app-nativeresource-android.html#removepermissions)，并在真机上测试相关功能。
+
+有 `msa_mdid_1.0.13.aar` 时优先使用它，否则使用 SDK 中的 `oaid_sdk`。默认排除前者附带的 `READ_PHONE_STATE` 及个验附带的 `MODIFY_PHONE_STATE`。项目、插件清单或其他本地 AAR 明确声明时保留。仅由远程 Maven 依赖申请的这两项权限如确有需要，请在项目中明确声明。报告的 `excludedPermissions` 列出工具自动排除的项。
+
+## 普通 uni-app 推送
+
+在 `app-plus.modules` 启用 `Push`，并在 `app-plus.distribute.sdkConfigs.push.unipush` 填写 `appid`、`appkey` 和 `appsecret`。也可在 `nativeResources/android/manifestPlaceholders.json` 中填写 `plus.unipush.appid`、`plus.unipush.appkey` 和 `plus.unipush.appsecret`。目前仅支持国内基础通道。
 
 ## Vapor 原生模块
 
+独立 APK 压缩原生库，安装时由系统解压。这样可减小下载体积，安装后的占用仍包含解压的库。独立包排除开发版运行文件，按目标架构保留运行快照和通用运行文件。调试基座继续包含开发版运行文件。
+
 支持网络、图片、音视频、相机、扫码、文件、WebView 等模块。第三方服务需要自行配置账号、包名和签名。下表中的字段位于 `app-android.distribute.modules` 下。
 
-| 服务           | 关键配置                                                                                                                                                                                                                                                                                                                   |
-| -------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| 定位和地图     | 系统定位用 `uni-location.system`。腾讯定位可用 `uni-location.tencent.key` 或 `uni-getLocation.tencent.key`，腾讯地图用 `uni-map.tencent.key`                                                                                                                                                                               |
-| 支付           | 支付宝用 `uni-payment.alipay`，微信支付填写 `uni-payment.wxpay.appid`                                                                                                                                                                                                                                                      |
-| 微信登录和分享 | 填写 `uni-oauth.weixin.appid`、`uni-share.weixin.appid`，同一应用的微信支付、登录和分享要用一致的 AppID                                                                                                                                                                                                                    |
-| 国内基础推送   | 启用 `Push` 模块后，在 `nativeResources/android/manifestPlaceholders.json` 中填写 `GETUI_APPID`、`plus.unipush.appid`、`plus.unipush.appkey` 和 `plus.unipush.appsecret`。也可在 `app-plus.distribute.sdkConfigs.push.unipush` 中设置 `appid`、`appkey` 和 `appsecret`。已接入 UniPush 基础通道，厂商推送和 FCM 仍未接入。 |
+| 服务           | 关键配置                                                                                                                                     |
+| -------------- | -------------------------------------------------------------------------------------------------------------------------------------------- |
+| 定位和地图     | 系统定位用 `uni-location.system`。腾讯定位可用 `uni-location.tencent.key` 或 `uni-getLocation.tencent.key`，腾讯地图用 `uni-map.tencent.key` |
+| 支付           | 支付宝用 `uni-payment.alipay`，微信支付填写 `uni-payment.wxpay.appid`                                                                        |
+| 微信登录和分享 | 填写 `uni-oauth.weixin.appid`、`uni-share.weixin.appid`，同一应用的微信支付、登录和分享要用一致的 AppID                                      |
+| 国内基础推送   | 填写 `uni-push.appid`，也可在 `nativeResources/android/manifestPlaceholders.json` 中填写 `PUSH_APPID`。暂不支持厂商推送和 FCM                |
 
 项目原生资源放在 `nativeResources/android/`，项目清单放在根目录的 `AndroidManifest.xml`。工具会接入插件源码、本地库和 Maven 依赖。复杂 Gradle 脚本、私有仓库认证、广告、一键登录和实人认证暂未适配。
-
-如果插件限制了设备架构（ABI），打包时只保留项目和各原生库共同支持的架构。没有共同架构会停止打包。日志中可查看实际的 `minSdk`、`targetSdk` 和 `ABI`。

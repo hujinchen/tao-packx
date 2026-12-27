@@ -45,7 +45,9 @@
 
 ## 打包结果与真机安装
 
-成功后，右侧显示应用名、包名或 Bundle ID、版本号和版本码、签名方式、文件名及大小。Android 还显示处理器架构。将鼠标停在文件名上可查看完整路径。风险包会列出本次跳过的插件。
+成功后，右侧显示应用名、包名或 Bundle ID、版本号和版本码、架构、签名方式、文件名及大小。将鼠标停在文件名上可查看完整路径。风险包会列出本次跳过的插件。
+
+右侧还会显示发布前检查结果。点击「查看 APK」或「查看 IPA」，同目录的 `.report.json` 是[本次构建报告](build-baseline.md)。出现「阻断」时仍可拿包做本地测试，请先处理日志列出的问题再准备上架。
 
 Android 手机开启 USB 调试，连接电脑并在手机上允许调试。点击「安装到真机」会通过工作目录中的 adb 安装本次 APK，正式包和调试基座都可以安装。只有一台可用设备时直接安装，多台时按型号和设备编号选择。若手机弹出安装确认，请在手机上允许。更新同包名应用时请沿用原签名，工具不会自动卸载旧应用或强制降级。
 
@@ -88,7 +90,7 @@ AppKey 和签名密码默认只用于本次打包。个人电脑可分别勾选�
 | 项目                    | 导出工具                | 需要用户准备的额外材料                                                                   | Tao PackX 自动准备                                      |
 | ----------------------- | ----------------------- | ---------------------------------------------------------------------------------------- | ------------------------------------------------------- |
 | uni-app x Vapor Android | HBuilder V 或 HBuilderX | Android 签名或测试签名                                                                   | JDK 21、Gradle 9.2.1、Android SDK 36、Vapor Android SDK |
-| uni-app x Vapor iOS     | HBuilder V 或 HBuilderX | Mac、Xcode 26+、证书、描述文件                                                           | Vapor iOS SDK                                           |
+| uni-app x Vapor iOS     | HBuilder V 或 HBuilderX | Mac、Xcode 26+、证书、描述文件。腾讯地图或带 Pod 依赖的插件还需 CocoaPods                | Vapor iOS SDK                                           |
 | 普通 uni-app Android    | HBuilderX               | 对应版本的 DCloud Android 离线 SDK、DCloud AppKey、签名                                  | JDK 21、Gradle 8.14.3、Android SDK 36                   |
 | 普通 uni-app iOS        | HBuilderX               | Mac、Xcode 26+、CocoaPods、对应版本的 DCloud iOS 离线 SDK、DCloud AppKey、证书、描述文件 | 工具只校验 SDK、Xcode 和 CocoaPods，不下载传统 SDK      |
 

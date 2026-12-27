@@ -30,6 +30,8 @@
 
 ## 离线包和项目配置
 
+普通 Android 和 iOS 复制发行资源时，会从 `www/uni_modules/<插件名>/` 排除开发用的 `utssdk/`、说明文档、包描述、加密标记和组件源码。保留插件的 `static/` 资源和运行脚本。此操作只作用于安装包副本，不改原项目、HBuilderX 导出目录或参与原生编译的插件。
+
 导入只复制当前平台目录和 `package.json` 到工作目录的 `.local/plugins/`，保留项目源码。副本按项目路径、AppID、平台和插件 ID 隔离，优先于项目的 `nativeplugins/<插件名>/`。移除只将工作目录中的副本移至回收站，项目内插件恢复生效。请自行核对插件授权对应的包名、Bundle ID 和签名，预检无法验证授权或真机行为。
 
 Android 离线插件在 `package.json` 的 `_dp_nativeplugin.android.parameters` 中声明 `placeholder` 时，工具会将项目 `manifest.json` 中对应的插件参数传给 Gradle。例如，`lemonjk-FileSelect` 的 `appid_android` 应填写当前 Android 包名，打包时会自动写入 `LEMONJK_APPID` 占位符。

@@ -1,4 +1,5 @@
 import { uniPushConfig } from '../project.mjs'
+import { readConfig } from '../native.mjs'
 import { existsSync, readFileSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import plist from 'plist'
@@ -83,9 +84,16 @@ export function readPlist(file) {
 export function iosModulePlan(project, plus, modules, uts) {
 	const config = plus.distribute?.ios ?? {}
 	const info = mergePlist({}, config.privacyDescription ?? {})
+	const entitlements = mergePlist({}, config.capabilities?.entitlements ?? {})
 	mergePlist(info, config.capabilities?.plists ?? {})
-	for (const path of [project, join(project, 'nativeResources/ios')])
+	for (const path of [project, join(project, 'nativeResources/ios')]) {
 		mergePlist(info, readPlist(join(path, 'Info.plist')))
+		mergePlist(entitlements, readPlist(join(path, 'UTS.entitlements')))
+	}
+	const urlTypes = (config.urltypes ?? '')
+		.split(',')
+		.map((v) => v.trim())
+		.filter(Boolean)
 
 	const names = new Set([
 		'Core',
@@ -124,8 +132,17 @@ export function iosModulePlan(project, plus, modules, uts) {
 				const appid = cfg.appid?.trim() || info.weixin?.appid?.trim()
 				const links = cfg.UniversalLinks?.trim() || info.weixin?.UniversalLinks?.trim()
 				if (!appid || !links) throw new Error('iOS 微信服务需要 appid 和 UniversalLinks')
-				if (info.weixin?.appid && info.weixin.appid !== appid)
-					throw new Error('微信服务的 AppID 必须一致')
+				if (
+					(info.weixin?.appid && info.weixin.appid !== appid) ||
+					(info.weixin?.UniversalLinks && info.weixin.UniversalLinks !== links)
+				)
+					throw new Error('微信服务的 AppID 和 UniversalLinks 必须一致')
+				const url = URL.parse(links)
+				if (url?.protocol !== 'https:')
+					throw new Error('微信 UniversalLinks 需要有效的 HTTPS 链接')
+				mergePlist(entitlements, {
+					'com.apple.developer.associated-domains': ['applinks:' + url.hostname]
+				})
 				names.add(pod + '-Wechat' + (pay && group !== 'payment' ? '-PaySDK' : ''))
 				values[group + '_wechat'] = { appid, universal_links: links }
 				info.weixin = { appid, UniversalLinks: links }
@@ -134,25 +151,40 @@ export function iosModulePlan(project, plus, modules, uts) {
 					LSApplicationQueriesSchemes: ['weixin', 'weixinULAPI', 'weixinURLParamsAPI']
 				})
 			} else if (service === 'alipay' && group === 'payment') {
+				const existing = info.CFBundleURLTypes?.find(
+					(item) => item.CFBundleURLName === 'alixpay'
+				)
+				const candidates = urlTypes.filter((v) => /^alix\d+$/i.test(v))
+				const appid = String(cfg.appid ?? '').trim()
 				const scheme =
-					cfg.scheme ||
-					(cfg.appid && 'alix' + cfg.appid) ||
-					info.CFBundleURLTypes?.find((item) => item.CFBundleURLName === 'alixpay')
-						?.CFBundleURLSchemes?.[0]
+					cfg.scheme?.trim() ||
+					(appid && 'alix' + appid) ||
+					existing?.CFBundleURLSchemes?.[0] ||
+					(candidates.length === 1 && candidates[0])
 				if (!scheme)
 					throw new Error(
-						'iOS 支付宝需要 payment.alipay.scheme 或 Info.plist 的 alixpay 回调 Scheme'
+						'iOS 支付宝请填写 payment.alipay.appid、payment.alipay.scheme 或 Info.plist 的 alixpay 回调 Scheme。请使用支付宝开放平台的应用 ID。'
 					)
+				if (
+					!/^[a-z][a-z0-9.+-]*$/i.test(scheme) ||
+					(existing && !existing.CFBundleURLSchemes?.includes(scheme))
+				)
+					throw new Error('iOS 支付宝回调 Scheme 无效或与 Info.plist 不一致')
 				names.add('Payment-AliPay')
 				values.payment_alipay = { scheme }
 				mergePlist(info, {
-					CFBundleURLTypes: [
-						{ CFBundleURLName: 'alixpay', CFBundleURLSchemes: [scheme] }
-					],
+					CFBundleURLTypes: existing
+						? []
+						: [{ CFBundleURLName: 'alixpay', CFBundleURLSchemes: [scheme] }],
 					LSApplicationQueriesSchemes: ['alipay', 'alipays']
 				})
 			} else if (service === 'univerify' && group === 'oauth') {
-				const appid = cfg.appid?.trim() || info.DCloudConfig?.univerify?.appid?.trim()
+				const appid =
+					cfg.appid?.trim() ||
+					info.DCloudConfig?.univerify?.appid?.trim() ||
+					readConfig(
+						join(project, 'nativeResources/android/manifestPlaceholders.json')
+					).GY_APP_ID?.trim()
 				if (!appid)
 					throw new Error(
 						'iOS 一键登录需要 oauth.univerify.appid 或 Info.plist 的 DCloudConfig.univerify.appid'
@@ -165,7 +197,15 @@ export function iosModulePlan(project, plus, modules, uts) {
 			}
 		}
 	}
-	return { names: [...names], values, info }
+	return {
+		names: [...names],
+		values,
+		info,
+		entitlements,
+		urlTypes: urlTypes.filter(
+			(v) => !info.CFBundleURLTypes?.some((item) => item.CFBundleURLSchemes?.includes(v))
+		)
+	}
 }
 
 export function podDependencies(config, id) {

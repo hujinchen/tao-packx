@@ -12,6 +12,10 @@ const rules = [
 		'多个依赖包含同一个类。请按日志中的类名和库名，检查插件与项目是否重复引入了同一个库。'
 	],
 	[
+		/uses-sdk:minSdkVersion \d+ cannot be smaller than version \d+/i,
+		'依赖要求的最低 Android 版本高于项目配置。请根据日志选择兼容的依赖，或确认设备支持范围后调整 manifest.json 中的 minSdkVersion。'
+	],
+	[
 		/Manifest merger failed/i,
 		'Android 清单合并失败。请根据日志中的属性和文件位置，核对项目与插件的 AndroidManifest.xml。'
 	],

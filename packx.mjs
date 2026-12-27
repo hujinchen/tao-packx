@@ -7,6 +7,7 @@ import { once } from 'node:events'
 import {
 	validateAndroidVersion,
 	validatePackage,
+	verifyAndroidSettings,
 	verifyDebugBase,
 	debugBasePath,
 	verifyApk,
@@ -26,6 +27,7 @@ import {
 	androidCertificate
 } from './platform.mjs'
 import { prepareNative, verifyRegistration, vaporAndroidPlan } from './native.mjs'
+import { comparePackages, inspectPackage, releaseCheck } from './report.mjs'
 
 const root = import.meta.dirname
 const workspace = resolve(process.env.TAO_PACKX_HOME || root)
@@ -42,6 +44,10 @@ async function main() {
 			'platform': { type: 'string', default: 'android' },
 			'check-plugins': { type: 'boolean' },
 			'check': { type: 'boolean' },
+			'compare': { type: 'string' },
+			'alipay-from-ipa': { type: 'string' },
+			'release': { type: 'boolean' },
+			'previous-code': { type: 'string' },
 			'test-certificate': { type: 'boolean' },
 			'allow-missing-plugins': { type: 'boolean' },
 			'sdk': { type: 'string' },
@@ -68,6 +74,13 @@ async function main() {
 		)
 		console.log('--test-certificate 生成或读取 Android 测试签名并显示证书指纹，无需 AppKey')
 		console.log('--check 只检查本地打包配置、输出目录和签名信息，不下载、不导出、不构建')
+		console.log(
+			'打包后自动生成同目录的 .report.json。--release 有发布阻断项时停止交付，--previous-code <上次版本码> 检查升级版本'
+		)
+		console.log('离线比较同版本安装包：node packx.mjs <本地包> --compare <云包>')
+		console.log(
+			'普通 iOS 项目可加 --alipay-from-ipa <同应用已签名 IPA> --bundle <Bundle ID> 复用支付宝回调'
+		)
 		console.log('允许缺失第三方原生插件继续构建：--allow-missing-plugins（风险包）')
 		console.log(
 			'--debug-base 生成自定义调试基座，覆盖项目 unpackage/debug 下的同名基座，仅供真机调试'
@@ -77,10 +90,33 @@ async function main() {
 	}
 	const begin = Date.now()
 	const project = resolve(positionals[0])
+	if (values.compare !== undefined) {
+		const local = await inspectPackage(project)
+		const cloud = await inspectPackage(resolve(values.compare))
+		const differences = comparePackages(local, cloud)
+		console.log(
+			JSON.stringify(
+				{ identity: local.identity, local: local.sha256, cloud: cloud.sha256, differences },
+				null,
+				2
+			)
+		)
+		return
+	}
+	const previousCode = values['previous-code']
+	if (previousCode !== undefined && !/^\d+$/.test(previousCode))
+		throw new Error('--previous-code 请填写上次发布的整数版本码')
 	if (!existsSync(join(project, 'manifest.json'))) throw new Error('项目目录缺少 manifest.json')
 	if (!['android', 'ios'].includes(values.platform))
 		throw new Error('--platform 只支持 android 或 ios')
 	const debugBase = values['debug-base'] ?? false
+	if (
+		values.release &&
+		(debugBase ||
+			values['allow-missing-plugins'] ||
+			(values.platform === 'android' && !values.sign))
+	)
+		throw new Error('--release 请使用自有签名或 App Store 描述文件，关闭调试基座和风险打包')
 	if (debugBase) console.log('生成自定义调试基座，仅供 HBuilderX 真机运行，请勿发布')
 	const source = projectManifest(project)
 	const info = projectInfo(project, source)
@@ -110,7 +146,29 @@ async function main() {
 	if (values['check-plugins'] && !classic) throw new Error('插件预检仅适用于普通 uni-app')
 	if (values.check && values['check-plugins'])
 		throw new Error('--check 已包含插件预检，请单独使用其中一个选项')
+	if (values['alipay-from-ipa']) {
+		const plus = source['app-plus']
+		const alipay = plus?.distribute?.sdkConfigs?.payment?.alipay
+		if (
+			!classic ||
+			values.platform !== 'ios' ||
+			!plus?.modules?.Payment ||
+			!alipay ||
+			(alipay.__platform__ && !alipay.__platform__.includes('ios'))
+		)
+			throw new Error('--alipay-from-ipa 仅用于已启用支付宝支付的普通 iOS 项目')
+		if (alipay.scheme || alipay.appid)
+			throw new Error('项目已有支付宝配置，请移除 --alipay-from-ipa')
+		const { alipayFromIpa } = await import('./ios/uniapp.mjs')
+		alipay.scheme = alipayFromIpa(
+			values['alipay-from-ipa'],
+			source.appid,
+			values.bundle ?? info.bundle
+		)
+		console.log('已从同应用 IPA 读取支付宝回调，仅本次生效')
+	}
 	let vaporIos
+	let associatedDomains
 	if (classic) {
 		const { previewUniAppPlugins } = await import('./uniapp-plugins.mjs')
 		const report = previewUniAppPlugins(project, {
@@ -118,6 +176,7 @@ async function main() {
 			workspace,
 			source
 		})
+		associatedDomains = report.associatedDomains
 		console.log('已声明的官方模块', report.modules.join('、') || '无')
 		for (const issue of report.moduleIssues) console.error('模块兼容性', issue)
 		for (const plugin of report.plugins)
@@ -201,8 +260,40 @@ async function main() {
 		console.log('本地配置检查通过，实际资源和依赖将在构建时验证。')
 		return true
 	}
-	function deliver(artifact, identifier, version, signing, skipped = [], abis) {
-		const name = [identifier, version.code, signing].join('-')
+	let skippedIds = []
+	async function deliver(artifact, signing, evidence, skipped = []) {
+		const report = await inspectPackage(artifact, evidence)
+		const { identifier, code, version, appid, type } = report.identity
+		if (
+			appid !== source.appid ||
+			type !== (classic ? 'uni-app' : 'Vapor') ||
+			(evidence.cert &&
+				evidence.cert.sha256.replaceAll(':', '').toLowerCase() !== report.facts.certificate)
+		)
+			throw new Error('安装包的 AppID、项目类型或签名证书与构建配置不一致')
+		Object.assign(report, {
+			tool: tool.kind,
+			toolVersion: tool.version,
+			signing,
+			skipped: skippedIds,
+			defaultIcon: !icons.preview,
+			previousCode,
+			plugins: evidence.plugins ?? evidence.native.plugins.map((p) => p.id),
+			unsupportedModules:
+				!classic && source.app?.distribute?.modules?.['uni-ad'] ? ['uni-ad'] : [],
+			modules: evidence.modules ?? report.facts.modules
+		})
+		report.release = releaseCheck(report, previousCode)
+		const { status, blocks, warnings } = report.release
+		console.log('发布前检查', status)
+		for (const message of blocks) console.warn('阻断', message)
+		for (const message of warnings) console.warn('提醒', message)
+		const json = JSON.stringify(report, null, 2) + '\n'
+		if (values.release && blocks.length) {
+			writeFileSync(artifact + '.report.json', json, { mode: 0o600 })
+			throw new Error('发布前检查未通过，未交付安装包。报告见 ' + artifact + '.report.json')
+		}
+		const name = [identifier, code, signing].join('-')
 		const file =
 			baseFile ||
 			join(
@@ -215,10 +306,14 @@ async function main() {
 		const temp = join(output, '.tao-packx-' + randomUUID() + '.tmp')
 		try {
 			copyFileSync(artifact, temp)
+			writeFileSync(temp + '.json', json, { mode: 0o600 })
 			renameSync(temp, file)
+			renameSync(temp + '.json', file + '.report.json')
 		} finally {
 			rmSync(temp, { force: true })
+			rmSync(temp + '.json', { force: true })
 		}
+		console.log('构建报告', file + '.report.json')
 		if (skipped.length)
 			console.warn(
 				'风险包：已跳过缺少离线原生实现的插件\n' +
@@ -230,13 +325,14 @@ async function main() {
 			skipped,
 			details: {
 				identifier,
-				version: version.name,
-				code: version.code,
+				version,
+				code,
+				release: status,
 				signing,
 				debugBase,
 				appid: source.appid,
 				name: info.name,
-				abis
+				abis: report.facts.abis
 			}
 		})
 		console.log('打包完成，用时 ' + ((Date.now() - begin) / 1000).toFixed(1) + ' 秒', file)
@@ -250,6 +346,12 @@ async function main() {
 			workspace,
 			source
 		})
+		skippedIds = [
+			...inspection.missing.map((p) => p.id),
+			...inspection.nativeUniModules.filter((p) => p.issue).map((p) => p.name)
+		]
+		if (values.release && inspection.issues.length)
+			throw new Error(inspection.issues.join('\n'))
 		if (inspection.canSkip && !allowMissingPlugins && process.send) {
 			// 源码更新后，仍在运行的旧桌面端只能接收进度，无法回复确认请求。
 			if (process.env.TAO_PACKX_CONFIRM_RISK !== '1')
@@ -280,12 +382,14 @@ async function main() {
 		const { profile } = values
 		const { bundle, ...sign } = await checkIosSigning({
 			push: classic && !!source['app-plus']?.modules?.Push,
-			associatedDomains: vaporIos?.associatedDomains,
+			associatedDomains: associatedDomains ?? vaporIos?.associatedDomains,
 			profile,
 			bundle: values.bundle ?? (info.bundle || undefined),
 			debugBase
 		})
 		console.log('iOS 签名匹配', bundle, sign.method)
+		if (values.release && sign.method !== 'app-store-connect')
+			throw new Error('--release 需要 App Store 描述文件')
 		if (checkOnly()) return
 		const config = { project, bundle, profile, debugBase, icons, workspace }
 		let result
@@ -305,7 +409,7 @@ async function main() {
 				allowMissingPlugins
 			})
 		} else result = await buildIos({ ...config, tool, sign, source })
-		deliver(result.ipa, bundle, result.version, sign.method, result.skipped)
+		await deliver(result.ipa, sign.method, { ...result, sign }, result.skipped)
 		return
 	}
 	if (values.bundle || values.profile)
@@ -481,8 +585,7 @@ async function main() {
 	run(zipalign, ['-c', '-P', '16', '4', apk])
 	const badging = run(aapt2, ['dump', 'badging', apk], { stdio: 'pipe' })
 	const xmltree = run(aapt, ['dump', 'xmltree', apk, 'AndroidManifest.xml'], { stdio: 'pipe' })
-	if (!badging.includes(`targetSdkVersion:'${native.targetSdk}'`))
-		throw new Error('APK 的 targetSdkVersion 与打包配置不一致')
+	verifyAndroidSettings(badging, native)
 	verifyDebugBase(xmltree, classic, debugBase)
 	if (classic)
 		uni.verifyUniApk({
@@ -503,7 +606,22 @@ async function main() {
 			packageName,
 			native
 		)
-	deliver(apk, packageName, manifest.version, signing, native.skippedPlugins, native.abis)
+	await deliver(
+		apk,
+		signing,
+		{
+			badging,
+			xmltree,
+			signature: report,
+			native,
+			build,
+			cert,
+			modules: classic
+				? inspection.modules
+				: Object.keys(manifest['app-android'].distribute.modules ?? {}).sort()
+		},
+		native.skippedPlugins
+	)
 }
 
 try {

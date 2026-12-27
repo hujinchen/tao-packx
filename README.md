@@ -66,6 +66,7 @@
 | 从命令行打包       | [准备工作](docs/desktop.md#命令行准备) · [Android](docs/android.md) · [iOS](docs/ios.md)                                                     |
 | 真机运行           | [生成和使用自定义调试基座](docs/desktop.md#生成自定义调试基座)                                                                               |
 | 使用原生插件       | [普通 uni-app 插件预检与离线包](docs/plugins.md) · [Vapor Android](docs/android.md#vapor-原生模块) · [Vapor iOS](docs/ios.md#vapor-原生模块) |
+| 准备上架、对照云包 | [构建报告、发布前检查与云包对比](docs/build-baseline.md)                                                                                     |
 | 排查报错           | [常见问题](docs/faq.md) · [提交问题](https://github.com/hujinchen/tao-packx/issues/new/choose)                                               |
 
 ## 本地开发

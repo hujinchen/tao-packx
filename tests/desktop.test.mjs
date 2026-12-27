@@ -155,7 +155,7 @@ test('打包前检查不导出、不下载，清空日志不影响后续输出�
 			})`,
 			`const file = require('path').join(process.env.TAO_PACKX_OUTPUT,'demo.apk')
 			require('fs').writeFileSync(file,Buffer.alloc(1048576))
-			process.send({file, buildDir:"build",skipped:[],details:{name:'示例应用',identifier:'com.demo',version:'1.2',code:12,signing:'signed',abis:['arm64-v8a']}})`,
+			process.send({file, buildDir:"build",skipped:[],details:{name:'示例应用',identifier:'com.demo',version:'1.2',code:12,signing:'signed',abis:['arm64-v8a'],release:'提醒'}})`,
 			`const file = require('path').join(process.env.TAO_PACKX_HOME,'android_debug_vapor.apk')
 			require('fs').writeFileSync(file,'base')
 			process.send({file,skipped:["demo"],details:{name:'示例应用',identifier:'com.demo',version:'1.2',code:12,signing:'test',debugBase:true}})`
@@ -216,6 +216,7 @@ test('打包前检查不导出、不下载，清空日志不影响后续输出�
 	await page.click('#start')
 	await page.waitForSelector('#status.success:has-text("打包完成，校验通过")')
 	assert.equal(await page.isVisible('#openBuild'), true)
+	assert.match(await page.innerText('#artifactReport'), /发布前检查.*提醒.*\.report\.json/)
 	assert.match(
 		await page.textContent('#artifact'),
 		/示例应用.*APK.*1.0 MB.*com.demo.*1.2 \(12\).*自有签名.*arm64-v8a/s
@@ -936,6 +937,10 @@ test('按具体构建错误给出本地建议，未知错误保留原文', () =>
 			'离线依赖'
 		],
 		['Duplicate class foo found in modules A and B', '同一个类'],
+		[
+			'Manifest merger failed : uses-sdk:minSdkVersion 21 cannot be smaller than version 23',
+			'最低 Android 版本'
+		],
 		['Manifest merger failed', '清单合并'],
 		['Could not resolve org.foo:lib:1.0', '仓库'],
 		['Keystore was tampered with', '证书库密码'],

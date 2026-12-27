@@ -12,7 +12,10 @@ layout.buildDirectory.set(nativeDir.parentFile)
 
 def syncAssets = tasks.register('syncAppAssets', Sync) {
     inputs.property('appid', exported.id)
-    from(new File(resourcesDir, 'www')) { into "apps/${exported.id}/www" }
+    from(new File(resourcesDir, 'www')) {
+        into "apps/${exported.id}/www"
+        exclude plan.excludedResources
+    }
     from(new File(nativeDir, 'assets'))
     into layout.buildDirectory.dir('generated/taopackx/assets')
 }
@@ -102,9 +105,9 @@ dependencies {
         if (dep instanceof String) implementation dep
         else implementation(dep.coordinate) { dep.excludes.each { rule -> exclude rule } }
     }
-    if (plan.push || plan.placeholders.GY_APP_ID) implementation 'com.getui:gtc-dcloud:3.2.16.7'
+    if (plan.push || plan.univerify) implementation 'com.getui:gtc-dcloud:3.2.16.7'
     if (plan.push) implementation('com.getui:gtsdk:3.3.7.0') { exclude group: 'com.getui' }
-    if (plan.placeholders.GY_APP_ID) {
+    if (plan.univerify) {
         implementation('com.getui:gysdk:3.1.7.0') { exclude group: 'com.getui' }
     }
     plan.uts.each { plugin -> implementation project(":uts-${plugin.id}") }

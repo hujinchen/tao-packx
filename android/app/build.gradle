@@ -11,13 +11,18 @@ def plan = gradle.ext.nativePlan
 plan.plugins.collectMany { it.gradlePlugins }.unique().each { pluginManager.apply(it) }
 def nativeDir = file(providers.gradleProperty('nativeDir').get())
 def json = groovy.json.JsonOutput
+def debugBase = plan.sdkFiles.contains('debug-server-release.aar')
 
 def ownSigning = providers.gradleProperty('ownSigning').isPresent()
 layout.buildDirectory.set(nativeDir.parentFile)
 
 def syncAssets = tasks.register('syncAppAssets', Sync) {
     inputs.property('appid', manifest.id)
-    from(resourcesDir) { into "apps/${manifest.id}" }
+    from(resourcesDir) {
+        exclude 'www/manifest.json'
+        into "apps/${manifest.id}"
+    }
+    from(new File(nativeDir, 'manifest.json')) { into "apps/${manifest.id}/www" }
     into layout.buildDirectory.dir('generated/taopackx/assets')
 }
 
@@ -67,11 +72,16 @@ android {
     }
     androidResources {
         noCompress += ['uni-app-x-framework-vapor', 'uni-app-x-framework-vapor-dev', 'js']
-        ignoreAssetsPattern = '!.svn:!.git:.*:!CVS:!thumbs.db:!picasa.ini:!*.scc:*~'
+        def ignored = ['!.svn:!.git:.*:!CVS:!thumbs.db:!picasa.ini:!*.scc:*~']
+        if (!debugBase) ignored.add('!uni-app-x-framework-vapor-dev*')
+        ['arm64-v8a': 'arm64', 'armeabi-v7a': 'arm', 'x86_64': 'x86_64'].each { abi, arch ->
+            if (!plan.abis.contains(abi)) ignored.add("!uni-app-x-framework-vapor-${arch}.snapshot")
+        }
+        ignoreAssetsPattern = ignored.join(':')
     }
     packaging.jniLibs {
         pickFirsts += ['lib/*/libstlport_shared.so', 'lib/*/libc++_shared.so']
-        useLegacyPackaging = false
+        useLegacyPackaging = !debugBase
     }
 }
 

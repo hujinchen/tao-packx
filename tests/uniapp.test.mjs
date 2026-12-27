@@ -104,6 +104,24 @@ function androidFixture(t) {
 	}
 }
 
+test('普通 Android 使用项目最低版本、目标版本和架构，原生库缺架构时报告冲突', (t) => {
+	const args = androidFixture(t)
+	const android = { minSdkVersion: 21, targetSdkVersion: '33', abiFilters: ['arm64-v8a'] }
+	const source = { 'app-plus': { distribute: { android } } }
+	const plan = () => prepareUniAndroid({ ...args, source })
+	const data = plan()
+	assert.equal(data.minSdk, 21)
+	assert.equal(data.targetSdk, 33)
+	assert.deepEqual(data.abis, ['arm64-v8a'])
+	android.minSdkVersion = 34
+	assert.throws(plan, /minSdkVersion.*targetSdkVersion/)
+	delete android.minSdkVersion
+	assert.equal(plan().minSdk, 21)
+	put(join(args.project, 'nativeResources/android/libs/arm64-v8a/libdemo.so'))
+	android.abiFilters.push('armeabi-v7a')
+	assert.throws(plan, /libdemo.so.*abiFilters.*armeabi-v7a/)
+})
+
 test('普通 Android 桌面入口声明应用名，启动动画使用同一个包内图标', (t) => {
 	const args = androidFixture(t)
 	prepareUniAndroid({ ...args, source: { 'app-plus': {} } })
@@ -250,4 +268,70 @@ test('Android UniPush 替换旧推送注册，和一键登录共存且不依赖�
 			/io.dcloud.unipush/
 		)
 	}
+})
+
+test('普通 Android 只保留内置功能与已启用的服务，项目清单可以移除同名权限', (t) => {
+	const args = androidFixture(t)
+	const path = 'assets/data/dcloud_properties.xml'
+	put(
+		join(args.sdk, 'SDK', path),
+		`<properties><features>
+		<feature name="File" value="core"/>
+		<feature name="UI" value="ui"><module name="Navigator" value="nav"/></feature>
+		<feature name="Ad" value="unused"/>
+		<feature name="Payment"><module name="AliPay" value="unused"/></feature>
+		<feature name="Payment"><module name="Payment-Qihoo" value="unused"/></feature>
+		<feature name="Push"/>
+	</features><services><service name="push"/></services></properties>`
+	)
+	const aar = new AdmZip()
+	aar.addFile('name', Buffer.from('mdid'))
+	put(join(args.sdk, 'SDK/libs/msa_mdid_1.0.13.aar'), aar.toBuffer())
+	put(
+		join(args.project, 'nativeResources/android/manifestPlaceholders.json'),
+		'{"GY_APP_ID":"stale"}'
+	)
+	put(
+		join(args.project, 'AndroidManifest.xml'),
+		`<manifest xmlns:android="http://schemas.android.com/apk/res/android" xmlns:tools="http://schemas.android.com/tools">
+		<uses-permission android:name="android.permission.CAMERA" tools:node="remove"/>
+	</manifest>`
+	)
+	const plus = {
+		modules: { Camera: {}, Payment: {} },
+		distribute: { sdkConfigs: { payment: { weixin: { appid: 'wx' } } } }
+	}
+	const plan = prepareUniAndroid({ ...args, source: { 'app-plus': plus } })
+	const xml = readFileSync(join(args.dir, path), 'utf8')
+	assert.match(xml, /name="File".*value="core"/)
+	assert.match(xml, /name="Navigator"/)
+	assert.doesNotMatch(xml, /unused|[Pp]ush|AliPay/)
+	assert.equal(xml.match(/name="Payment"/g).length, 1)
+	assert.match(xml, /Payment-Weixin/)
+	assert.equal(plan.univerify, false)
+	assert.equal(
+		plan.libraries.some((p) => p.includes('oaid_sdk')),
+		false
+	)
+	assert.ok(plan.libraries.some((p) => p.includes('msa_mdid')))
+	const main = readFileSync(join(args.dir, 'AndroidManifest.xml'), 'utf8')
+	assert.match(main, /CAMERA"[^>]*tools:node="remove"/)
+	assert.match(main, /READ_PHONE_STATE"[^>]*tools:node="remove"/)
+	plus.modules.OAuth = {}
+	plus.distribute.sdkConfigs.oauth = { univerify: { appid: 'demo' } }
+	const build = () => prepareUniAndroid({ ...args, source: { 'app-plus': plus } })
+	assert.deepEqual(build().excludedPermissions, [
+		'android.permission.READ_PHONE_STATE',
+		'android.permission.MODIFY_PHONE_STATE'
+	])
+	plus.distribute.android = { permissions: ['android.permission.READ_PHONE_STATE'] }
+	const plugin = new AdmZip()
+	plugin.addFile(
+		'AndroidManifest.xml',
+		Buffer.from(
+			'<manifest xmlns:android="http://schemas.android.com/apk/res/android"><uses-permission android:name="android.permission.MODIFY_PHONE_STATE"/></manifest>'
+		)
+	)
+	put(join(args.project, 'nativeResources/android/libs/demo.aar'), plugin.toBuffer())
+	assert.deepEqual(build().excludedPermissions, [])
 })

@@ -8,9 +8,9 @@ import {
 	renameSync,
 	rmSync
 } from 'node:fs'
-import { dirname, join, resolve } from 'node:path'
+import { dirname, join, relative, resolve, sep } from 'node:path'
 import { createHash } from 'node:crypto'
-import { readConfig } from './native.mjs'
+import { files, readConfig } from './native.mjs'
 import { iosModuleName, iosModulePlan, podDependencies } from './ios/modules.mjs'
 import { androidModuleNames, androidModulePlan } from './android-uniapp/modules.mjs'
 
@@ -94,7 +94,10 @@ export function importUniAppPlugin(project, { platform, workspace, id, folder })
 
 // 源码预检不能用旧的 unpackage 判断本次有哪些 UTS 插件参与构建。
 export function previewUniAppPlugins(project, options) {
-	const { modules, nativePlugins, missing, moduleIssues } = inspectUniAppPlugins(project, options)
+	const { modules, nativePlugins, missing, moduleIssues, modulePlan } = inspectUniAppPlugins(
+		project,
+		options
+	)
 	const dir = join(project, 'uni_modules')
 	const uts = []
 	if (existsSync(dir)) {
@@ -110,6 +113,8 @@ export function previewUniAppPlugins(project, options) {
 	}
 	return {
 		modules,
+		associatedDomains:
+			!!modulePlan?.entitlements?.['com.apple.developer.associated-domains']?.length,
 		plugins: nativePlugins.map(({ id, name, config, imported, issue, skippable }) => ({
 			skippable,
 			id,
@@ -235,6 +240,19 @@ export function inspectUniAppPlugins(
 			[...nativePlugins, ...nativeUniModules].every((item) => !item.issue || item.skippable),
 		ready: !issues.length
 	}
+}
+
+// 仅过滤导出 www 中的插件开发文件。原生编译仍从与 AppID 并列的 uni_modules 读取。
+export function pluginSourceFiles(www) {
+	return files(join(www, 'uni_modules'))
+		.map((file) => relative(www, file).split(sep).join('/'))
+		.filter((file) => {
+			const path = file.split('/').slice(2).join('/')
+			return (
+				/^(?:utssdk\/|(?:encrypt|package\.json|readme\.md|changelog\.md)$)/i.test(path) ||
+				(!path.startsWith('static/') && /\.(?:u?vue|uts|ets|kt|swift)$/i.test(path))
+			)
+		})
 }
 
 export function pluginsForBuild(inspection, allowMissingPlugins) {
