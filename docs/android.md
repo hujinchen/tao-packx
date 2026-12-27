@@ -78,4 +78,24 @@ node packx.mjs "D:\App\demo" --sdk "D:\DCloud\Android-SDK" --online
 | 微信登录和分享 | 填写 `uni-oauth.weixin.appid`、`uni-share.weixin.appid`，同一应用的微信支付、登录和分享要用一致的 AppID                                      |
 | 国内基础推送   | 填写 `uni-push.appid`，也可在 `nativeResources/android/manifestPlaceholders.json` 中填写 `PUSH_APPID`。暂不支持厂商推送和 FCM                |
 
-项目原生资源放在 `nativeResources/android/`，项目清单放在根目录的 `AndroidManifest.xml`。工具会接入插件源码、本地库和 Maven 依赖。复杂 Gradle 脚本、私有仓库认证、广告、一键登录和实人认证暂未适配。
+项目原生资源放在 `nativeResources/android/`，项目清单放在根目录的 `AndroidManifest.xml`。工具会接入插件源码、本地库和 Maven 依赖。复杂 Gradle 脚本、私有仓库认证、一键登录和实人认证暂未适配。
+
+### 基础广告
+
+在项目的 `manifest.json` 中添加以下配置。已有模块配置时，把 `uni-ad` 加到原有的 `modules` 里。
+
+```json
+{
+	"app": {
+		"distribute": {
+			"modules": {
+				"uni-ad": { "unionid": "你的联盟 ID" }
+			}
+		}
+	}
+}
+```
+
+`app.distribute.modules` 同时启用 Android 和 iOS。只想启用 Android 时，把 `uni-ad` 放在 `app-android.distribute.modules` 下。联盟 ID 从 [uni-ad 后台](https://uniad.dcloud.net.cn/)首页取得。已声明模块但缺少联盟 ID 时，打包会提示补填。不使用广告时，移除该模块声明。
+
+工具按 [DCloud 的 Android 离线接入说明](https://doc.dcloud.net.cn/uni-app-x/native/modules/android/uni-ad.html)加入基础广告库。当前不接入优量汇、GroMore 等增强广告渠道。广告库不会默认放开全局 HTTP，也不会自动加入读取手机状态的权限。可在构建报告中核对成品权限。

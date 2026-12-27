@@ -53,10 +53,22 @@ node packx.mjs /path/to/project --platform ios \
 
 ## Vapor 原生模块
 
-支持网络、图片选择与预览、音视频、相机、文件、WebView 等模块。工具会编译插件源码并接入自带的 Frameworks 和 Libs，合并项目根目录、`nativeResources/ios/` 和插件中的 `Info.plist`、`UTS.entitlements` 和 `PrivacyInfo.xcprivacy`。
+支持网络、图片选择与预览、音视频、相机、文件、WebView 等模块。工具会编译插件源码并接入自带的 Frameworks 和 Libs，合并项目根目录、`nativeResources/ios/` 和插件中的 `Info.plist`、`UTS.entitlements`。
 
 启用 `uni-media`（含 `uni-chooseMedia` 等引入的依赖）时，自动补齐相机、麦克风、相册读取和写入的中文用途说明。项目已有文案优先。发布前请在 `app-ios.distribute.privacyDescription` 或 `Info.plist` 中写明实际使用场景，按应用真实行为配置隐私清单。独立包默认关闭文件共享，可在 `Info.plist` 设置 `UIFileSharingEnabled`。调试基座始终开启。
 
 默认最低系统版本为 iOS 15，插件要求更高时取最高值。微信登录、支付和分享在 `app-ios.distribute.modules` 对应服务节点配置 `appid` 和 `universalLink`。支付宝支付建议明确填写回调 `scheme` 或 `appid`，并核对最终回调地址。
 
 Vapor iOS 支持系统定位、腾讯定位和腾讯地图。定位需在 `Info.plist` 或 `privacyDescription` 中填写 `NSLocationWhenInUseUsageDescription`。腾讯服务使用项目模块配置中的 `uni-location.tencent`、`uni-getLocation.tencent` 或 `uni-map.tencent`，并填写腾讯位置服务 Key。腾讯地图和声明了 Pod 依赖的插件还需要 CocoaPods。
+
+### 基础广告
+
+Android 和 iOS 共用[基础广告配置](android.md#基础广告)。只想启用 iOS 时，把 `uni-ad` 放在 `app-ios.distribute.modules` 下。如果已有 `Info.plist` 中的 `uniapp-x.unionid`，可以沿用。多处填写的联盟 ID 必须一致。
+
+工具按 [DCloud 的 iOS 离线接入说明](https://doc.dcloud.net.cn/uni-app-x/native/modules/ios/modules.html#uni-ad)加入广告框架和资源包。目前只支持基础广告。发布前应使用自己的联盟 ID 和广告位在真机上验证请求与展示。
+
+### 隐私清单
+
+- 项目根目录、`nativeResources/ios/` 和本次导出的 iOS 插件目录里的 `PrivacyInfo.xcprivacy` 会合并为主应用的清单。上述目录的 `Resources/PrivacyInfo.xcprivacy` 也参与合并。同一 API 类别的理由、同一数据类别的用途合并去重。任何一份声明了跟踪或与身份关联，合并后仍保留该标记。
+- 已选用的 SDK 框架及资源包保留各自的清单，包括基础广告和媒体选择框架。构建报告列出 IPA 中实际找到的隐私清单。
+- 工具不会根据云包推断应用收集的数据，也不会为缺少清单的代码自动填写 API 使用理由。提交前请依据实际行为和 [Apple 的隐私清单说明](https://developer.apple.com/documentation/bundleresources/adding-a-privacy-manifest-to-your-app-or-third-party-sdk)核对应用代码与 SDK 的声明。

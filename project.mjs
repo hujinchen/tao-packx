@@ -158,10 +158,51 @@ function checkVersion(source, exported) {
 
 const requiredFiles = ['manifest.json', 'app-service.js', 'app-config.js']
 
+export function vaporAd(source, platform, exported = {}, plistUnionId) {
+	const ids = []
+	for (const manifest of [source, exported]) {
+		for (const scope of ['app', 'app-' + platform]) {
+			const modules = manifest[scope]?.distribute?.modules ?? {}
+			for (const name of Object.keys(modules)) {
+				if (!/^uni-ad(?:-|$)/.test(name)) continue
+				const value = modules[name]
+				if (
+					!['uni-ad', 'uni-ad-dom2'].includes(name) ||
+					!value ||
+					typeof value !== 'object' ||
+					Array.isArray(value) ||
+					Object.keys(value).some((key) => key !== 'unionid')
+				)
+					throw new Error(
+						'Vapor uni-ad 仅支持基础广告和 unionid 配置，暂不支持渠道 ' + name
+					)
+				ids.push(value.unionid)
+			}
+		}
+	}
+	if (!ids.length) return
+	ids.push(source.app?.adid, exported.app?.adid, plistUnionId)
+	const unique = new Set()
+	for (const id of ids) {
+		if (id == null) continue
+		if (typeof id !== 'string') throw new Error('uni-ad 联盟 ID 必须是字符串')
+		if (id.trim()) unique.add(id.trim())
+	}
+	if (unique.size > 1) throw new Error('uni-ad 联盟 ID 配置不一致')
+	const [unionid] = unique
+	if (!unionid) throw new Error('uni-ad 缺少联盟 ID，请在 manifest.json 的 uni-ad.unionid 中填写')
+	return { unionid, channel: exported.app?.channel ?? source.app?.channel }
+}
+
 // distribute 只用于原生构建，不能把服务参数、签名配置等随 www 分发。
-export function vaporRuntimeManifest(manifest) {
+export function vaporRuntimeManifest(manifest, ad) {
 	const runtime = structuredClone(manifest)
 	for (const key of ['app', 'app-android', 'app-ios']) delete runtime[key]?.distribute
+	if (ad) {
+		runtime.app ??= {}
+		runtime.app.adid = ad.unionid
+		if (ad.channel != null) runtime.app.channel = ad.channel
+	}
 	return JSON.stringify(runtime)
 }
 

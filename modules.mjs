@@ -50,6 +50,7 @@ const requires = {
 	'uni-video': ['uni-fileSystemManager', 'uni-screenBrightness'],
 	'uni-showLoading': ['uni-loading'],
 	'uni-canvas-dom2': ['uni-canvas-component'],
+	'uni-ad-dom2': ['uni-ad-splash', 'uniad-native'],
 	'uni-camera': ['uni-media'],
 	'uni-barcode-scanning': ['uni-camera'],
 	'uni-scanCode': ['uni-barcode-scanning'],
@@ -132,13 +133,15 @@ export function resolveModules(modules = {}) {
 		'uni-rich-text-native': 'richtext',
 		'uni-createWebviewContext': 'uni-web-view',
 		'uni-getLocation': 'uni-location',
+		'uni-ad': 'uni-ad-dom2',
 		'uni-map': 'uni-map-tencent'
 	}
 	for (const name of Object.keys(modules)) {
 		if (builtIn.has(name)) continue
 		if (
 			!/^uni-[\w-]+$/.test(name) ||
-			/^uni-(verify|facialVerify|facialRecognitionVerify|ad(?:-|$))/.test(name)
+			(/^uni-(verify|facialVerify|facialRecognitionVerify|ad(?:-|$))/.test(name) &&
+				!['uni-ad', 'uni-ad-dom2'].includes(name))
 		)
 			throw new Error('尚未适配 Android 模块 ' + name + '，请检查 manifest.json 的模块配置')
 		libs.add(aliases[name] ?? name)

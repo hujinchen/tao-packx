@@ -211,7 +211,7 @@ async function main() {
 		console.log('Vapor Android minSdk', plan.minSdk, 'targetSdk', plan.targetSdk)
 	} else {
 		const { vaporIosPlan } = await import('./ios.mjs')
-		vaporIos = vaporIosPlan(project, source['app-ios']?.distribute, source.appid)
+		vaporIos = vaporIosPlan(project, source)
 	}
 	const appkey = (values.appkey ?? process.env.TAO_PACKX_APPKEY)?.trim()
 	const icon = values.icon && resolve(project, values.icon)
@@ -279,8 +279,6 @@ async function main() {
 			defaultIcon: !icons.preview,
 			previousCode,
 			plugins: evidence.plugins ?? evidence.native.plugins.map((p) => p.id),
-			unsupportedModules:
-				!classic && source.app?.distribute?.modules?.['uni-ad'] ? ['uni-ad'] : [],
 			modules: evidence.modules ?? report.facts.modules
 		})
 		report.release = releaseCheck(report, previousCode)
@@ -553,7 +551,7 @@ async function main() {
 	const apk = join(build, 'outputs/apk/release/app-release.apk')
 	process.send?.({ step: 3 })
 	console.log('[3/3] 校验签名、对齐、启动入口、插件注册和资源')
-	if (!classic) verifyRegistration(nativeDir, native.plugins)
+	if (!classic) verifyRegistration(nativeDir, native.plugins, native.ad)
 	const report = run(
 		java,
 		['-jar', join(tools, 'lib/apksigner.jar'), 'verify', '--verbose', '--print-certs', apk],
@@ -616,9 +614,7 @@ async function main() {
 			native,
 			build,
 			cert,
-			modules: classic
-				? inspection.modules
-				: Object.keys(manifest['app-android'].distribute.modules ?? {}).sort()
+			modules: classic ? inspection.modules : native.modules
 		},
 		native.skippedPlugins
 	)

@@ -4,8 +4,10 @@ import { createHash } from 'node:crypto'
 import { mkdtempSync, mkdirSync, writeFileSync, readFileSync, rmSync, utimesSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
+import plist from 'plist'
 import {
 	vaporIosPlan,
+	prepareIos,
 	signingInfo,
 	profileBundle,
 	mergePlist,
@@ -13,6 +15,8 @@ import {
 	resolveIosModules
 } from '../ios.mjs'
 import { writeProject } from '../ios/xcode.mjs'
+import { readPlist } from '../ios/modules.mjs'
+import { vaporAndroidPlan } from '../native.mjs'
 import { readExport, projectInfo } from '../project.mjs'
 
 test('Vapor iOS 只注册选中的服务，共用微信回调并保留已有配置', () => {
@@ -78,16 +82,20 @@ test('Vapor iOS 按媒体模块补齐用途说明，保留自定义文案和文�
 	const dir = mkdtempSync(join(tmpdir(), 'packx-media-'))
 	t.after(() => rmSync(dir, { recursive: true, force: true }))
 	const info = {}
-	vaporIosPlan(dir, {}, 'demo', info)
+	vaporIosPlan(dir, {}, {}, info)
 	assert.deepEqual(info, {})
 	vaporIosPlan(
 		dir,
 		{
-			modules: { 'uni-chooseMedia': {} },
-			privacyDescription: { NSCameraUsageDescription: '拍摄报销凭证' },
-			capabilities: { plists: { UIFileSharingEnabled: true } }
+			'app-ios': {
+				distribute: {
+					modules: { 'uni-chooseMedia': {} },
+					privacyDescription: { NSCameraUsageDescription: '拍摄报销凭证' },
+					capabilities: { plists: { UIFileSharingEnabled: true } }
+				}
+			}
 		},
-		'demo',
+		{},
 		info
 	)
 	assert.equal(info.NSCameraUsageDescription, '拍摄报销凭证')
@@ -101,16 +109,14 @@ test('Vapor iOS 选点补齐地图与定位，预检识别项目 plist 和缺失
 	const dir = mkdtempSync(join(tmpdir(), 'packx-location-'))
 	t.after(() => rmSync(dir, { recursive: true, force: true }))
 	const modules = { 'uni-chooseLocation': {} }
-	assert.throws(() => vaporIosPlan(dir, { modules }), /tencent.key/)
+	const distribute = { modules }
+	const source = { 'app-ios': { distribute } }
+	assert.throws(() => vaporIosPlan(dir, source), /tencent.key/)
 	modules['uni-map'] = { tencent: { key: 'demo' } }
-	assert.throws(() => vaporIosPlan(dir, { modules }), /NSLocationWhenInUseUsageDescription/)
+	assert.throws(() => vaporIosPlan(dir, source), /NSLocationWhenInUseUsageDescription/)
 	const info = {}
-	const plan = vaporIosPlan(
-		dir,
-		{ modules, privacyDescription: { NSLocationWhenInUseUsageDescription: '用于选点' } },
-		'demo',
-		info
-	)
+	distribute.privacyDescription = { NSLocationWhenInUseUsageDescription: '用于选点' }
+	const plan = vaporIosPlan(dir, source, {}, info)
 	assert.equal(info.TencentLBSAPIKey, 'demo')
 	assert.ok(plan.selected.has('uni-map-tencent'))
 	assert.ok(plan.selected.has('uni-location-system'))
@@ -119,6 +125,36 @@ test('Vapor iOS 选点补齐地图与定位，预检识别项目 plist 和缺失
 		() => resolveIosModules({ ...modules, 'uni-location': { tencent: { key: 'other' } } }),
 		/一致/
 	)
+})
+
+test('Vapor 两端读取共享广告配置，兼容平台导出并拒绝缺失或冲突的联盟 ID', (t) => {
+	const dir = mkdtempSync(join(tmpdir(), 'packx-ad-'))
+	t.after(() => rmSync(dir, { recursive: true, force: true }))
+	const modules = { 'uni-ad': { unionid: ' demo ' } }
+	const shared = { app: { distribute: { modules } } }
+	const info = {}
+	assert.equal(vaporAndroidPlan(dir, shared).ad.unionid, 'demo')
+	assert.ok(vaporIosPlan(dir, shared, {}, info).selected.has('uni-ad-dom2'))
+	assert.deepEqual(info, { 'uniapp-x': { unionid: 'demo' } })
+	const exported = {
+		'app': { adid: 'demo', channel: 'test' },
+		'app-android': { distribute: { modules: { 'uni-ad-dom2': {} } } }
+	}
+	assert.deepEqual(vaporAndroidPlan(dir, {}, exported).modules, ['uni-ad'])
+	assert.deepEqual(vaporAndroidPlan(dir, shared, exported).ad, {
+		unionid: 'demo',
+		channel: 'test'
+	})
+	assert.equal(vaporIosPlan(dir, {}, exported).ad, undefined)
+	modules['uni-ad'] = {}
+	assert.throws(() => vaporAndroidPlan(dir, shared), /缺少联盟 ID/)
+	assert.throws(() => vaporIosPlan(dir, shared), /缺少联盟 ID/)
+	assert.equal(vaporIosPlan(dir, shared, {}, info).ad.unionid, 'demo')
+	modules['uni-ad'] = { unionid: 'other' }
+	assert.throws(() => vaporAndroidPlan(dir, shared, exported), /联盟 ID 配置不一致/)
+	assert.throws(() => vaporIosPlan(dir, shared, {}, info), /联盟 ID 配置不一致/)
+	modules['uni-ad'].gdt = {}
+	assert.throws(() => vaporIosPlan(dir, shared), /暂不支持渠道/)
 })
 
 test(
@@ -196,7 +232,7 @@ test('iOS 签名匹配证书私钥、应用标识、有效期和四种分发渠�
 		assert.throws(() => check(profile, bundle), /Bundle ID/)
 })
 
-test('合并 Info.plist 保留嵌套权限、URL scheme 和隐私清单并去重', () => {
+test('合并 Info.plist 保留嵌套配置并去重数组', () => {
 	const value = {
 		NSAppTransportSecurity: { NSAllowsArbitraryLoads: false },
 		domains: ['a'],
@@ -211,6 +247,86 @@ test('合并 Info.plist 保留嵌套权限、URL scheme 和隐私清单并去重
 		NSAppTransportSecurity: { NSAllowsArbitraryLoads: false, NSAllowsLocalNetworking: true },
 		domains: ['a', 'b'],
 		privacy: [{ type: 'disk' }, { type: 'boot' }]
+	})
+})
+
+test('Vapor iOS 按类别合并主应用的隐私清单，随静态 SDK 保留它的清单', (t) => {
+	const root = mkdtempSync(join(tmpdir(), 'packx-privacy-'))
+	t.after(() => rmSync(root, { recursive: true, force: true }))
+	const project = join(root, 'project')
+	const dir = join(root, 'build')
+	const sdk = join(root, 'sdk')
+	const resources = join(root, 'export/demo')
+	const sourceDir = join(sdk, 'ExtApiSrc')
+	const manifest = {
+		'id': 'demo',
+		'name': 'demo',
+		'version': { code: 1, name: '1' },
+		'uni-app-x': {}
+	}
+	const put = (folder, name, value) => {
+		mkdirSync(folder, { recursive: true })
+		writeFileSync(join(folder, name), typeof value === 'string' ? value : plist.build(value))
+	}
+	const file = 'PrivacyInfo.xcprivacy'
+	const api = (reasons) => ({
+		NSPrivacyAccessedAPIType: 'NSPrivacyAccessedAPICategoryFileTimestamp',
+		NSPrivacyAccessedAPITypeReasons: reasons
+	})
+	const data = (linked, tracking, purposes) => ({
+		NSPrivacyCollectedDataType: 'NSPrivacyCollectedDataTypePhotosorVideos',
+		NSPrivacyCollectedDataTypeLinked: linked,
+		NSPrivacyCollectedDataTypeTracking: tracking,
+		NSPrivacyCollectedDataTypePurposes: purposes
+	})
+	const functionality = 'NSPrivacyCollectedDataTypePurposeAppFunctionality'
+	const analytics = 'NSPrivacyCollectedDataTypePurposeAnalytics'
+	put(project, file, {
+		NSPrivacyTracking: true,
+		NSPrivacyAccessedAPITypes: [api(['C617.1'])],
+		NSPrivacyCollectedDataTypes: [data(true, false, [functionality])]
+	})
+	put(join(project, 'nativeResources/ios/Resources'), file, {
+		NSPrivacyTracking: false,
+		NSPrivacyAccessedAPITypes: [api(['C617.1', '3B52.1'])],
+		NSPrivacyCollectedDataTypes: [data(false, true, [analytics])]
+	})
+	const plugin = join(root, 'export/uni_modules/demo/utssdk/app-ios')
+	put(join(plugin, 'src'), 'index.swift', '// demo')
+	put(plugin, file, { NSPrivacyCollectedDataTypes: [data(false, false, [functionality])] })
+	put(sourceDir, file, { NSPrivacyTracking: false })
+	put(join(resources, 'www'), 'manifest.json', '{}')
+	for (const name of vaporIosPlan(project, {}).selected)
+		put(sourceDir, name + '-index.swift', '// demo')
+	for (const name of ['UTSOC.h', 'UTSOC.mm']) put(sourceDir, name, '// demo')
+	for (const name of [
+		'DCloudUTSFoundation',
+		'DCloudUniappRuntime',
+		'SDWebImage',
+		'KSCrash',
+		'DCloudUniExtComponent'
+	]) {
+		const framework = join(sdk, 'libs', name + '.framework')
+		put(framework, 'Info.plist', {})
+		put(framework, name, 'test static library')
+	}
+	const framework = join(sdk, 'libs/SDWebImage.framework')
+	put(framework, file, { NSPrivacyAccessedAPITypes: [api(['0A2A.1'])] })
+	const { targets } = prepareIos(project, resources, manifest, sdk, dir)
+	const app = targets.at(-1)
+	assert.deepEqual(
+		app.resources.filter((path) => path.endsWith(file)),
+		[join(dir, file)]
+	)
+	assert.deepEqual(readPlist(join(dir, file)), {
+		NSPrivacyTracking: true,
+		NSPrivacyAccessedAPITypes: [api(['C617.1', '3B52.1'])],
+		NSPrivacyCollectedDataTypes: [data(true, true, [functionality, analytics])]
+	})
+	assert.ok(targets[0].resources.includes(join(sourceDir, file)))
+	assert.deepEqual(app.embed, [framework])
+	assert.deepEqual(readPlist(join(framework, file)), {
+		NSPrivacyAccessedAPITypes: [api(['0A2A.1'])]
 	})
 })
 

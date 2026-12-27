@@ -76,6 +76,31 @@ test('Vapor 只从安装包移除构建配置，原始导出和运行参数保�
 	assert.equal(source.app.distribute.key, 'PRIVATE')
 })
 
+test('Vapor Android 按需接入基础广告，保留原始清单并限制库的默认配置', (t) => {
+	const { dir, plan, put } = fixture(t)
+	const sdkFiles = [
+		'uni-ad-dom2-release.aar',
+		'uni-ad-splash-release.aar',
+		'uniad-native-release.aar'
+	]
+	assert.ok(sdkFiles.every((name) => !plan().sdkFiles.includes(name)))
+	const source = { app: { distribute: { modules: { 'uni-ad': { unionid: 'demo' } } } } }
+	const data = plan(source)
+	assert.deepEqual(data.modules, ['uni-ad'])
+	assert.ok(sdkFiles.every((name) => data.sdkFiles.includes(name)))
+	assert.deepEqual(JSON.parse(readFileSync(join(dir, 'manifest.json'))).app, { adid: 'demo' })
+	const manifest = readFileSync(join(dir, 'AndroidManifest.xml'), 'utf8')
+	assert.match(manifest, /tools:remove="android:usesCleartextTraffic"/)
+	assert.match(manifest, /DCloudAdFileProvider" tools:node="remove"/)
+	assert.match(manifest, /READ_PHONE_STATE.*tools:node="remove"/)
+	const registration =
+		'build/generated/utsAutoRegister/release/java/io/dcloud/uts/generated/StaticUTSAutoRegister.java'
+	put(registration, '')
+	assert.throws(() => verifyRegistration(dir, [], data.ad), /uni-ad 未生成/)
+	put(registration, 'IoDcloudUtsUniAdDom2AutoRegister.INSTANCE.registerMethods();')
+	verifyRegistration(dir, [], data.ad)
+})
+
 test('Android 默认包名只取决于 AppID，未导出的插件不参与构建', (t) => {
 	const { project, put, plan } = fixture(t)
 	put('manifest.json', '{// demo\n"appid":"__UNI__123"}')
@@ -231,7 +256,7 @@ test('官方模块递归补齐依赖并合并同名服务，缺失凭据和冲�
 		/Cronet/
 	)
 	assert.throws(() => resolveModules({ 'uni-oauth': { weixin: {} } }), /appid/)
-	assert.throws(() => resolveModules({ 'uni-ad': {} }), /尚未适配/)
+	assert.throws(() => resolveModules({ 'uni-ad-gdt': {} }), /尚未适配/)
 })
 
 test('Vapor 基座按需接入调试服务，正式包隔离，文件名遵循 HBuilderX 约定', (t) => {

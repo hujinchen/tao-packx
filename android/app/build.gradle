@@ -40,6 +40,7 @@ android {
         manifestPlaceholders.putAll(plan.placeholders)
         manifestPlaceholders['apk.applicationId'] = packageName
         buildConfigField 'String[]', 'UTSHooksClassArray', '{' + plan.hooks.collect { json.toJson(it) }.join(',') + '}'
+        if (plan.ad) buildConfigField 'String', 'DCLOUDUnionId', json.toJson(plan.ad.unionid)
         if (plan.components) buildConfigField 'String', 'UTSRegisterComponents', json.toJson(json.toJson(plan.components))
         if (plan.providers) buildConfigField 'String', 'UTSRegisterProviders', json.toJson(json.toJson(plan.providers))
     }

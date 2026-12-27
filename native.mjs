@@ -12,7 +12,7 @@ import { DOMParser, XMLSerializer } from '@xmldom/xmldom'
 import AdmZip from 'adm-zip'
 import { parse } from 'jsonc-parser'
 import { resolveModules } from './modules.mjs'
-import { vaporRuntimeManifest } from './project.mjs'
+import { vaporAd, vaporRuntimeManifest } from './project.mjs'
 
 const android = 'http://schemas.android.com/apk/res/android'
 const tools = 'http://schemas.android.com/tools'
@@ -178,15 +178,20 @@ export function applyAndroidRequirements(plan, { minSdkVersion, abis }, id) {
 	plan.abis = selected
 }
 
-export function vaporAndroidPlan(
-	project,
-	source,
-	config = source['app-android']?.distribute ?? {}
-) {
+export function vaporAndroidPlan(project, source, exported) {
+	const config = (exported ?? source)['app-android']?.distribute ?? {}
 	const settings = { ...source.app?.distribute?.android, ...source['app-android']?.distribute }
+	const ad = vaporAd(source, 'android', exported)
+	const modules = { ...config.modules }
+	if (ad) {
+		delete modules['uni-ad-dom2']
+		modules['uni-ad'] ??= {}
+	}
 	const plan = {
 		...androidSettings(settings, { ...config, minSdkVersion: config.minSdkVersion ?? 23 }),
-		...resolveModules(config.modules),
+		...resolveModules(modules),
+		modules: Object.keys(modules).sort(),
+		ad,
 		repositories: []
 	}
 	const placeholders = readConfig(
@@ -221,7 +226,7 @@ export function vaporAndroidPlan(
 
 export function prepareNative(project, resources, manifest, dir, debugBase = false, source) {
 	const config = manifest['app-android'].distribute
-	const plan = vaporAndroidPlan(project, source ?? manifest, config)
+	const plan = vaporAndroidPlan(project, source ?? manifest, manifest)
 	if (debugBase) {
 		plan.metadata.DCLOUD_DEBUG = 'true'
 		plan.sdkFiles.push('debug-server-release.aar')
@@ -280,6 +285,18 @@ export function prepareNative(project, resources, manifest, dir, debugBase = fal
 	if (plan.sdkFiles.includes('uni-map-tencent-release.aar')) replace.push('android:allowBackup')
 	if (config.modules?.['uni-push']) replace.push('android:label')
 	if (replace.length) app.setAttributeNS(tools, 'tools:replace', replace.join(','))
+	if (plan.ad) {
+		app.setAttributeNS(tools, 'tools:remove', 'android:usesCleartextTraffic')
+		// 两个 SDK 的 FileProvider 使用同一 authority 和路径，保留运行时的声明。
+		const provider = main.createElement('provider')
+		provider.setAttributeNS(
+			android,
+			'android:name',
+			'io.dcloud.openapi.base.service.provider.DCloudAdFileProvider'
+		)
+		provider.setAttributeNS(tools, 'tools:node', 'remove')
+		app.appendChild(provider)
+	}
 	for (const [name, value] of Object.entries(plan.metadata)) {
 		const tag = main.createElement('meta-data')
 		tag.setAttributeNS(android, 'android:name', name)
@@ -405,7 +422,7 @@ export function prepareNative(project, resources, manifest, dir, debugBase = fal
 	if (!phoneState)
 		permissions(['<uses-permission android:name="' + phone + '" tools:node="remove"/>'])
 	writeFileSync(join(dir, 'AndroidManifest.xml'), serializer.serializeToString(main))
-	writeFileSync(join(dir, 'manifest.json'), vaporRuntimeManifest(manifest))
+	writeFileSync(join(dir, 'manifest.json'), vaporRuntimeManifest(manifest, plan.ad))
 	plan.hooks = [...new Set(plan.hooks)]
 	Object.assign(plan, {
 		plugins,
@@ -421,9 +438,9 @@ export function prepareNative(project, resources, manifest, dir, debugBase = fal
 	return plan
 }
 
-export function verifyRegistration(dir, plugins) {
+export function verifyRegistration(dir, plugins, ad) {
 	const methods = plugins.filter((p) => p.method)
-	if (!methods.length) return
+	if (!methods.length && !ad) return
 	const table = readFileSync(
 		join(
 			dirname(dir),
@@ -431,6 +448,8 @@ export function verifyRegistration(dir, plugins) {
 		),
 		'utf8'
 	)
+	if (ad && !table.includes('IoDcloudUtsUniAdDom2AutoRegister.INSTANCE.registerMethods()'))
+		throw new Error('uni-ad 未生成 Vapor UTS 方法注册入口')
 	for (const { id, method } of methods) {
 		const registrars = files(
 			join(dir, 'uts-' + id, 'build/generated/ksp/release/kotlin')

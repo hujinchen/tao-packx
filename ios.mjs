@@ -18,8 +18,14 @@ import plist from 'plist'
 import { run, exportApp } from './platform.mjs'
 import { execFile } from 'node:child_process'
 import { promisify } from 'node:util'
-import { verifyVaporResources, vaporRuntimeManifest, iosIconSlots } from './project.mjs'
-import { readPlist, podDependencies, podfileConfig, mergePlist } from './ios/modules.mjs'
+import { verifyVaporResources, vaporRuntimeManifest, vaporAd, iosIconSlots } from './project.mjs'
+import {
+	readPlist,
+	podDependencies,
+	podfileConfig,
+	mergePlist,
+	mergePrivacy
+} from './ios/modules.mjs'
 import { writeProject } from './ios/xcode.mjs'
 
 const capture = { stdio: 'pipe' }
@@ -159,7 +165,11 @@ const iosProviders = {
 	'uni-share-weixin': ['ShareWeixinUniShareWeixin', 'ShareWeixinWxShare']
 }
 const serviceModules = new Set(['uni-location', 'uni-payment', 'uni-share', 'uni-oauth'])
-const aliases = { 'uni-getLocation': 'uni-location', 'uni-map': 'uni-map-tencent' }
+const aliases = {
+	'uni-getLocation': 'uni-location',
+	'uni-map': 'uni-map-tencent',
+	'uni-ad': 'uni-ad-dom2'
+}
 
 export function resolveIosModules(modules = {}, info = {}, entitlements = {}, appid = '') {
 	const selected = new Set(base)
@@ -203,7 +213,7 @@ export function resolveIosModules(modules = {}, info = {}, entitlements = {}, ap
 			/^uni-(?:payment|oauth|share-|push|ad(?:-|$)|verify|facial|map-|location-)/.test(
 				name
 			) &&
-			name !== 'uni-map-tencent'
+			!['uni-map-tencent', 'uni-ad-dom2'].includes(name)
 		)
 			throw new Error('iOS 尚未适配需要账号或专用原生配置的模块 ' + name)
 		for (const dep of dependencies[name] ?? []) selected.add(dep)
@@ -285,7 +295,11 @@ export function resolveIosModules(modules = {}, info = {}, entitlements = {}, ap
 	}
 }
 
-export function vaporIosPlan(project, distribute = {}, appid, info = {}, entitlements = {}) {
+export function vaporIosPlan(project, source, exported = {}, info = {}, entitlements = {}) {
+	const distribute = mergePlist(
+		mergePlist({}, source['app-ios']?.distribute ?? {}),
+		exported['app-ios']?.distribute ?? {}
+	)
 	mergePlist(info, distribute.privacyDescription ?? {})
 	mergePlist(info, distribute.capabilities?.plists ?? {})
 	mergePlist(entitlements, distribute.capabilities?.entitlements ?? {})
@@ -293,7 +307,14 @@ export function vaporIosPlan(project, distribute = {}, appid, info = {}, entitle
 		mergePlist(info, readPlist(join(folder, 'Info.plist')))
 		mergePlist(entitlements, readPlist(join(folder, 'UTS.entitlements')))
 	}
-	const plan = resolveIosModules(distribute.modules, info, entitlements, appid)
+	const ad = vaporAd(source, 'ios', exported, info['uniapp-x']?.unionid)
+	if (ad) {
+		info['uniapp-x'] ??= {}
+		info['uniapp-x'].unionid = ad.unionid
+	}
+	const modules = { ...distribute.modules }
+	if (ad) modules['uni-ad-dom2'] ??= {}
+	const plan = resolveIosModules(modules, info, entitlements, exported.id ?? source.appid)
 	if (plan.selected.has('uni-media')) {
 		info.NSCameraUsageDescription ??= '用于拍摄照片或视频。'
 		info.NSMicrophoneUsageDescription ??= '用于录制视频时采集声音。'
@@ -304,7 +325,7 @@ export function vaporIosPlan(project, distribute = {}, appid, info = {}, entitle
 		throw new Error(
 			'iOS 定位请在 Info.plist 或 privacyDescription 填写 NSLocationWhenInUseUsageDescription'
 		)
-	return plan
+	return { ...plan, ad }
 }
 
 export function prepareIos(project, resources, manifest, sdk, dir, debugBase = false, source = {}) {
@@ -353,9 +374,6 @@ export function prepareIos(project, resources, manifest, sdk, dir, debugBase = f
 	])
 	if (debugBase) libraries.add('DCloudDebugServe')
 	const nativeLibraries = new Set()
-	const original = source['app-ios']?.distribute ?? {}
-	const distribute = manifest['app-ios']?.distribute ?? {}
-	const configIos = mergePlist(mergePlist({}, original), distribute)
 	const pods = {}
 	const podSources = new Set()
 	const native = join(project, 'nativeResources/ios')
@@ -413,13 +431,19 @@ export function prepareIos(project, resources, manifest, sdk, dir, debugBase = f
 			console.log(entry.name + ' 最低 iOS ' + data.deploymentTarget)
 	}
 	for (const folder of overlays) {
-		loadPlist(join(folder, 'PrivacyInfo.xcprivacy'), privacy)
+		mergePrivacy(privacy, readPlist(join(folder, 'PrivacyInfo.xcprivacy')))
 		const res = join(folder, 'Resources')
 		if (existsSync(res))
 			for (const name of readdirSync(res))
-				if (!name.startsWith('.')) appResources.push(join(res, name))
+				if (name === 'PrivacyInfo.xcprivacy')
+					mergePrivacy(privacy, readPlist(join(res, name)))
+				else if (!name.startsWith('.')) appResources.push(join(res, name))
 	}
-	const { selected, registry } = vaporIosPlan(project, configIos, manifest.id, info, entitlements)
+	const { selected, registry, ad } = vaporIosPlan(project, source, manifest, info, entitlements)
+	if (ad) {
+		libraries.add('DCUniAdFoundation')
+		appResources.push(join(sdk, 'Resources/DCUniAdSDK.bundle'))
+	}
 	if (selected.has('uni-map-tencent')) {
 		appResources.push(join(sdk, 'Resources/uni-map-tencent.bundle'))
 		pods.DCloudUTSExtAPI = {
@@ -506,6 +530,9 @@ export function prepareIos(project, resources, manifest, sdk, dir, debugBase = f
 			const deps = run('otool', ['-L', join(path, basename(path, '.framework'))], capture)
 			for (const match of deps.matchAll(/@rpath\/([\w]+)\.framework/g))
 				if (match[1] !== name) libraries.add(match[1])
+		} else if (existsSync(join(path, 'PrivacyInfo.xcprivacy'))) {
+			// Xcode copies the resources and strips the static executable when embedding.
+			embed.push(path)
 		}
 	}
 	for (const path of nativeLibraries) linked.push(path)
@@ -524,11 +551,13 @@ export function prepareIos(project, resources, manifest, sdk, dir, debugBase = f
 						? 'UniLivePlayerElementRegister'
 						: 'UniLivePusherElementRegister'
 			})
-	loadPlist(join(sourceDir, 'PrivacyInfo.xcprivacy'), privacy)
 	const sdkApps = join(dir, 'uni-app-x/apps')
 	rmSync(join(dir, 'uni-app-x'), { recursive: true, force: true })
 	cpSync(resources, join(sdkApps, manifest.id), { recursive: true })
-	writeFileSync(join(sdkApps, manifest.id, 'www/manifest.json'), vaporRuntimeManifest(manifest))
+	writeFileSync(
+		join(sdkApps, manifest.id, 'www/manifest.json'),
+		vaporRuntimeManifest(manifest, ad)
+	)
 	appResources.push(join(dir, 'uni-app-x'))
 	if (Object.keys(privacy).length) {
 		writeFileSync(join(dir, 'PrivacyInfo.xcprivacy'), plist.build(privacy))
@@ -606,7 +635,13 @@ export function prepareIos(project, resources, manifest, sdk, dir, debugBase = f
 		targets.push({
 			name: plugin.name,
 			sources: [...plugin.sources, join(folder, 'UTSOC.mm')],
-			resources: [join(folder, 'uts-config.json')],
+			resources: [
+				join(folder, 'uts-config.json'),
+				...(plugin.name === 'DCloudUTSExtAPI' &&
+				existsSync(join(sourceDir, 'PrivacyInfo.xcprivacy'))
+					? [join(sourceDir, 'PrivacyInfo.xcprivacy')]
+					: [])
+			],
 			libraries: plugin.name === 'DCloudUTSExtAPI' ? [...linked, ...extLibraries] : linked,
 			depends,
 			settings: commonSettings
@@ -649,7 +684,7 @@ end
 		targets,
 		needsPods,
 		deploymentTarget,
-		modules: [...selected],
+		modules: [...selected].map((name) => (name === 'uni-ad-dom2' ? 'uni-ad' : name)),
 		plugins: plugins.map((p) => p.id)
 	}
 }

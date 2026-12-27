@@ -9,7 +9,7 @@
 打包后在安装包旁查看 `应用.apk.report.json` 或 `应用.ipa.report.json`。先看 `release` 的阻断原因和提醒，再看 `identity` 的应用标识、版本和编译器。`facts` 记录成品中的证书指纹、调试标记、架构、图标、导出模块、注册和资源摘要。顶层的 `modules`、`plugins`、`skipped` 记录构建采用的模块、插件和跳过项。
 
 - Android 另列 SDK、启动入口、组件、权限、已压缩的原生库数量和每个架构的原生库摘要。`permissionSources` 结合清单合并记录追踪最终权限。`manifestDependencies` 只列参与清单合并的依赖，不包含所有 JAR。
-- Vapor 成品的资源清单移除 `distribute`，不修改项目或导出目录。包内未列模块时 `facts.modules` 为 `null`，本地构建用顶层 `modules` 核对。`app.distribute.modules` 声明的 `uni-ad` 暂未接入，报告会提醒核对。
+- Vapor 成品的资源清单移除 `distribute`，不修改项目或导出目录。包内未列模块时 `facts.modules` 为 `null`，本地构建用顶层 `modules` 核对。启用基础广告时，报告列出 `uni-ad`，成品的运行清单保留广告联盟 ID。
 - iOS 另列签名权限名称、分发方式、最低系统、Framework、用途说明键名及隐私清单中的跟踪标记、API 和数据类别。关联域名和回调 Scheme 只记录摘要。使用 CocoaPods 时从锁文件提取依赖版本。
 - 报告含包名、AppID、证书指纹、插件名与资源相对路径，分享前请脱敏。不会写入 AppKey、密码、授权参数原文或签名私钥。
 
@@ -113,3 +113,9 @@ node packx.mjs local.ipa --compare cloud.ipa > ios-diff.json
 - **iOS** 四项媒体用途说明的键名与文件共享设置已一致。云包多三个 Framework、五份隐私清单，包含照片或视频数据类别。本地将 Canvas 模块源码编入 ExtAPI。未根据云包自动声明项目收集的数据。
 
 本轮没有真机运行、服务回调或应用市场审核结果。
+
+## Vapor 5.39 基础广告与隐私清单复测
+
+使用占位联盟 ID 构建 Android APK 和 iOS IPA。两端通过签名校验，报告列出 `uni-ad`。Android 核对了广告注册入口，成品未因广告库自动增加 `READ_PHONE_STATE` 或放开全局 HTTP。关闭广告的 Android 对照包也通过校验。
+
+iOS 成品包含主应用清单、广告框架清单和媒体选择框架清单，包内六份 `PrivacyInfo.xcprivacy` 均通过格式检查。此处仅验证打包结果，未验证真机广告请求、展示和市场审核。

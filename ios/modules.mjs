@@ -70,6 +70,32 @@ export function mergePlist(target, source) {
 	return target
 }
 
+export function mergePrivacy(target, source) {
+	const tracking = target.NSPrivacyTracking === true || source.NSPrivacyTracking === true
+	mergePlist(target, source)
+	if (tracking) target.NSPrivacyTracking = true
+	for (const [key, category, flags] of [
+		['NSPrivacyAccessedAPITypes', 'NSPrivacyAccessedAPIType', []],
+		[
+			'NSPrivacyCollectedDataTypes',
+			'NSPrivacyCollectedDataType',
+			['NSPrivacyCollectedDataTypeLinked', 'NSPrivacyCollectedDataTypeTracking']
+		]
+	]) {
+		if (!target[key]) continue
+		const entries = new Map()
+		for (const entry of target[key]) {
+			const name = entry[category]
+			const previous = entries.get(name) ?? {}
+			const merged = mergePlist({ ...previous }, entry)
+			for (const flag of flags) if (previous[flag] === true) merged[flag] = true
+			entries.set(name, merged)
+		}
+		target[key] = [...entries.values()]
+	}
+	return target
+}
+
 export function readPlist(file) {
 	if (!file || !existsSync(file)) return {}
 	const data = readFileSync(file)
