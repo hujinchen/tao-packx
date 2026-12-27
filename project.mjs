@@ -167,6 +167,16 @@ export function vaporAd(source, platform, exported = {}, plistUnionId) {
 				if (!/^uni-ad(?:-|$)/.test(name)) continue
 				const value = modules[name]
 				if (
+					['uni-ad', 'uni-ad-dom2'].includes(name) &&
+					value &&
+					typeof value === 'object' &&
+					!Array.isArray(value) &&
+					Object.keys(value).length === 0 &&
+					!manifest.app?.adid &&
+					!plistUnionId
+				)
+					continue
+				if (
 					!['uni-ad', 'uni-ad-dom2'].includes(name) ||
 					!value ||
 					typeof value !== 'object' ||

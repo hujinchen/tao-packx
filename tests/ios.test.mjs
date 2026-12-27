@@ -147,6 +147,10 @@ test('Vapor 两端读取共享广告配置，兼容平台导出并拒绝缺失�
 	})
 	assert.equal(vaporIosPlan(dir, {}, exported).ad, undefined)
 	modules['uni-ad'] = {}
+	assert.equal(vaporAndroidPlan(dir, shared).ad, undefined)
+	assert.equal(vaporIosPlan(dir, shared).ad, undefined)
+	assert.ok(!vaporAndroidPlan(dir, shared).sdkFiles.some((name) => name.startsWith('uni-ad-')))
+	modules['uni-ad'] = { unionid: '' }
 	assert.throws(() => vaporAndroidPlan(dir, shared), /缺少联盟 ID/)
 	assert.throws(() => vaporIosPlan(dir, shared), /缺少联盟 ID/)
 	assert.equal(vaporIosPlan(dir, shared, {}, info).ad.unionid, 'demo')

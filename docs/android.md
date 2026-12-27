@@ -96,6 +96,6 @@ node packx.mjs "D:\App\demo" --sdk "D:\DCloud\Android-SDK" --online
 }
 ```
 
-`app.distribute.modules` 同时启用 Android 和 iOS。只想启用 Android 时，把 `uni-ad` 放在 `app-android.distribute.modules` 下。联盟 ID 从 [uni-ad 后台](https://uniad.dcloud.net.cn/)首页取得。已声明模块但缺少联盟 ID 时，打包会提示补填。不使用广告时，移除该模块声明。
+`app.distribute.modules` 同时启用 Android 和 iOS。只想启用 Android 时，把 `uni-ad` 放在 `app-android.distribute.modules` 下。联盟 ID 从 [uni-ad 后台](https://uniad.dcloud.net.cn/)首页取得。`uni-ad: {}` 视为未启用广告，不会接入广告库；填写了 `unionid` 字段但值为空时，打包会提示补填。
 
 工具按 [DCloud 的 Android 离线接入说明](https://doc.dcloud.net.cn/uni-app-x/native/modules/android/uni-ad.html)加入基础广告库。当前不接入优量汇、GroMore 等增强广告渠道。广告库不会默认放开全局 HTTP，也不会自动加入读取手机状态的权限。可在构建报告中核对成品权限。
