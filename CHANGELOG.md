@@ -1,5 +1,9 @@
 # 更新日志
 
+## [1.7.0](https://github.com/hujinchen/tao-packx/compare/v1.6.0...v1.7.0)
+
+- 修复 Vapor Android 和 iOS 将空的 `uni-ad: {}` 误判为启用广告的问题。空配置不再接入广告库，填写了空 `unionid` 时仍会提示补全。
+
 ## [1.6.0](https://github.com/hujinchen/tao-packx/compare/v1.5.0...v1.6.0)
 
 - Vapor 独立 APK 压缩原生库并过滤开发版运行文件。双端安装包去除资源清单中的构建参数，报告保留构建时的模块列表。
