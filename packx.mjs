@@ -483,7 +483,7 @@ async function main() {
 				dir: nativeDir,
 				packageName
 			})
-		: prepareNative(project, resources, manifest, nativeDir, debugBase, source)
+		: prepareNative(project, resources, manifest, nativeDir, debugBase, source, sdk)
 	writeFileSync(join(nativeDir, 'icons.json'), JSON.stringify(icons))
 	console.log(
 		'Android minSdk',

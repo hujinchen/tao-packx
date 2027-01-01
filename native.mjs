@@ -178,7 +178,7 @@ export function applyAndroidRequirements(plan, { minSdkVersion, abis }, id) {
 	plan.abis = selected
 }
 
-export function vaporAndroidPlan(project, source, exported) {
+export function vaporAndroidPlan(project, source, exported, availableSdkFiles) {
 	const config = (exported ?? source)['app-android']?.distribute ?? {}
 	const settings = { ...source.app?.distribute?.android, ...source['app-android']?.distribute }
 	const ad = vaporAd(source, 'android', exported)
@@ -189,7 +189,7 @@ export function vaporAndroidPlan(project, source, exported) {
 	}
 	const plan = {
 		...androidSettings(settings, { ...config, minSdkVersion: config.minSdkVersion ?? 23 }),
-		...resolveModules(modules),
+		...resolveModules(modules, availableSdkFiles),
 		modules: Object.keys(modules).sort(),
 		ad,
 		repositories: []
@@ -224,9 +224,18 @@ export function vaporAndroidPlan(project, source, exported) {
 	return plan
 }
 
-export function prepareNative(project, resources, manifest, dir, debugBase = false, source) {
+export function prepareNative(
+	project,
+	resources,
+	manifest,
+	dir,
+	debugBase = false,
+	source,
+	sdkRoot
+) {
 	const config = manifest['app-android'].distribute
-	const plan = vaporAndroidPlan(project, source ?? manifest, manifest)
+	const availableSdkFiles = sdkRoot && new Set(readdirSync(join(sdkRoot, 'SDK/libs')))
+	const plan = vaporAndroidPlan(project, source ?? manifest, manifest, availableSdkFiles)
 	if (debugBase) {
 		plan.metadata.DCLOUD_DEBUG = 'true'
 		plan.sdkFiles.push('debug-server-release.aar')

@@ -2,6 +2,7 @@
 
 ## [1.7.0](https://github.com/hujinchen/tao-packx/compare/v1.6.0...v1.7.0)
 
+- 修复 Vapor Android 使用 `uni-swiper` 时未按所选 SDK 接入交叉观察器模块的问题。
 - 修复 Vapor Android 和 iOS 将空的 `uni-ad: {}` 误判为启用广告的问题。空配置不再接入广告库，填写了空 `unionid` 时仍会提示补全。
 
 ## [1.6.0](https://github.com/hujinchen/tao-packx/compare/v1.5.0...v1.6.0)

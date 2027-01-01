@@ -38,6 +38,7 @@ const builtIn = new Set([
 	'uni-picker'
 ])
 const requires = {
+	'uni-swiper': ['uni-createIntersectionObserver'],
 	'uni-previewImage': [
 		'uni-media',
 		'uni-network',
@@ -123,7 +124,7 @@ const providerClasses = {
 	'share-weixin': 'ShareWeixin.UniShareWeixinProviderImpl'
 }
 
-export function resolveModules(modules = {}) {
+export function resolveModules(modules = {}, availableSdkFiles) {
 	const libs = new Set(base)
 	const hooks = ['uts.sdk.modules.DCloudUniCrash.CrashHook']
 	const providers = []
@@ -137,7 +138,11 @@ export function resolveModules(modules = {}) {
 		'uni-map': 'uni-map-tencent'
 	}
 	for (const name of Object.keys(modules)) {
-		if (builtIn.has(name)) continue
+		if (builtIn.has(name)) {
+			for (const dep of requires[name] ?? [])
+				if (availableSdkFiles?.has(dep + '-release.aar')) libs.add(dep)
+			continue
+		}
 		if (
 			!/^uni-[\w-]+$/.test(name) ||
 			(/^uni-(verify|facialVerify|facialRecognitionVerify|ad(?:-|$))/.test(name) &&

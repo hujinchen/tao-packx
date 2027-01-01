@@ -41,9 +41,9 @@ function fixture(t, distribute = {}) {
 	put(www + 'bytes/app.bytes', '')
 	const plugin = (id, name, data) =>
 		put(root + 'uni_modules/' + id + '/utssdk/app-android/' + name, data)
-	const plan = (source) => {
+	const plan = (source, sdkRoot) => {
 		const { resources, manifest } = readExport(project, 0)
-		return prepareNative(project, resources, manifest, dir, false, source)
+		return prepareNative(project, resources, manifest, dir, false, source, sdkRoot)
 	}
 	return { project, dir, put, plugin, plan }
 }
@@ -257,6 +257,16 @@ test('官方模块递归补齐依赖并合并同名服务，缺失凭据和冲�
 	)
 	assert.throws(() => resolveModules({ 'uni-oauth': { weixin: {} } }), /appid/)
 	assert.throws(() => resolveModules({ 'uni-ad-gdt': {} }), /尚未适配/)
+})
+
+test('uni-swiper 仅在 SDK 提供观察器模块时接入对应依赖', (t) => {
+	const { project, put, plan } = fixture(t, { modules: { 'uni-swiper': {} } })
+	const sdk = join(project, 'sdk')
+	const library = 'uni-createIntersectionObserver-release.aar'
+	put('sdk/SDK/libs/' + library, '')
+	assert.ok(plan(undefined, sdk).sdkFiles.includes(library))
+	rmSync(join(sdk, 'SDK/libs', library))
+	assert.ok(!plan(undefined, sdk).sdkFiles.includes(library))
 })
 
 test('Vapor 基座按需接入调试服务，正式包隔离，文件名遵循 HBuilderX 约定', (t) => {
