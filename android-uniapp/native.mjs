@@ -13,7 +13,7 @@ import { DOMParser, XMLSerializer } from '@xmldom/xmldom'
 import AdmZip from 'adm-zip'
 import { inspectUniAppPlugins, pluginsForBuild, pluginSourceFiles } from '../uniapp-plugins.mjs'
 import { projectManifest } from '../project.mjs'
-import { applyAndroidRequirements, files, manifestPermissions } from '../native.mjs'
+import { applyAndroidRequirements, copyPushConfig, files, manifestPermissions } from '../native.mjs'
 import { androidModules } from './modules.mjs'
 
 const android = 'http://schemas.android.com/apk/res/android'
@@ -40,6 +40,7 @@ export function prepareUniAndroid({
 	source = projectManifest(project),
 	inspection = inspectUniAppPlugins(project, {
 		platform: 'android',
+		packageName,
 		resources,
 		source,
 		workspace
@@ -86,7 +87,12 @@ export function prepareUniAndroid({
 	permissions(config.permissions)
 	const plan = {
 		debugBase,
-		push: !!plus.modules?.Push,
+		push: !!plus.modules?.Push && !modulePlan.standaloneFcm,
+		channels: modulePlan.channels,
+		hms: modulePlan.hms,
+		fcm: modulePlan.fcm,
+		standaloneFcm: modulePlan.standaloneFcm,
+		pushConfig: modulePlan.pushConfig,
 		univerify: !!modulePlan.services.oauth?.some(([name]) => name === 'univerify'),
 		permissionSources,
 		excludedResources: resources ? pluginSourceFiles(join(resources, 'www')) : [],
@@ -102,6 +108,7 @@ export function prepareUniAndroid({
 		jniDirs: [],
 		soFiles: []
 	}
+	copyPushConfig(project, dir, plan, 'android-uniapp')
 	const libs = androidModules({
 		sdk,
 		dir,
@@ -124,6 +131,25 @@ export function prepareUniAndroid({
 		for (const kind of ['DEFAULT', 'BROWSABLE'])
 			application('category', { name: 'android.intent.category.' + kind }, filter)
 		application('data', { scheme: 'unipush', host: 'io.dcloud.unipush', path: '/' }, filter)
+		if (plan.channels.includes('oppo')) {
+			const oppo = application('intent-filter', {}, entry)
+			application('action', { name: 'android.intent.action.oppopush' }, oppo)
+			application('category', { name: 'android.intent.category.DEFAULT' }, oppo)
+		}
+	}
+	if (plan.standaloneFcm) {
+		// 5.39 和 5.42 的 AAR 清单多了一层 aps，实际类在 io.dcloud.feature.fcm。
+		const stale = application('service', { name: 'io.dcloud.feature.aps.fcm.FCMVendorService' })
+		stale.setAttributeNS('http://schemas.android.com/tools', 'tools:node', 'remove')
+		const service = application('service', {
+			name: 'io.dcloud.feature.fcm.FCMVendorService',
+			exported: 'false'
+		})
+		application(
+			'action',
+			{ name: 'com.google.firebase.MESSAGING_EVENT' },
+			application('intent-filter', {}, service)
+		)
 	}
 	if (config.schemes) {
 		const filter = application('intent-filter', {}, main.getElementsByTagName('activity')[0])
@@ -328,7 +354,19 @@ export function verifyUniApk({
 	])
 	if (native.push) {
 		classes.add('com.igexin.sdk.PushManager')
+		for (const name of native.channels) {
+			if (['mainland', 'gp', 'fcm'].includes(name)) continue
+			const vendor = name === 'hms' ? 'huawei' : name
+			classes.add('com.igexin.assist.control.' + vendor + '.ManufacturePushManager')
+		}
 	}
+	if (native.fcm)
+		classes.add(
+			native.standaloneFcm
+				? 'io.dcloud.feature.fcm.FCMVendorService'
+				: 'com.igexin.sdk.FcmPushService'
+		)
+	if (native.univerify) classes.add('com.getui.gtc.GtcManager')
 	if (debugBase) classes.add('io.dcloud.debug.WebSocketService')
 	for (const item of native.registrations) {
 		for (const plugin of item.plugins) {

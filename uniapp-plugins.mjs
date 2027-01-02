@@ -132,7 +132,13 @@ export function previewUniAppPlugins(project, options) {
 
 export function inspectUniAppPlugins(
 	project,
-	{ platform, resources, workspace, source = readConfig(join(project, 'manifest.json')) } = {}
+	{
+		platform,
+		resources,
+		workspace,
+		packageName,
+		source = readConfig(join(project, 'manifest.json'))
+	} = {}
 ) {
 	if (!['android', 'ios'].includes(platform)) throw new Error('platform 必须是 android 或 ios')
 	const plus = source['app-plus'] ?? {}
@@ -221,7 +227,7 @@ export function inspectUniAppPlugins(
 		modulePlan =
 			platform === 'ios'
 				? iosModulePlan(project, plus, modules, nativeUniModules)
-				: androidModulePlan(project, plus, nativePlugins, nativeUniModules)
+				: androidModulePlan(project, plus, nativePlugins, nativeUniModules, packageName)
 	} catch (error) {
 		moduleIssues.push(error.message)
 		issues.push(error.message)

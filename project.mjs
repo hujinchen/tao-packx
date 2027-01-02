@@ -12,10 +12,11 @@ export function uniPushConfig(plus, platform, local) {
 	const cfg = push.unipush ?? {}
 	if (
 		Object.keys(push).some((key) => key !== 'unipush') ||
-		(cfg.__platform__ && !cfg.__platform__.includes(platform)) ||
-		'fcm google hms huawei xiaomi oppo vivo meizu honor'.split(' ').some((key) => cfg[key])
+		(cfg.__platform__ && !cfg.__platform__.includes(platform))
 	)
-		throw new Error(title + ' 仅适配国内基础通道，暂不支持厂商或 FCM 推送')
+		throw new Error(
+			title + ' 请检查推送服务及 __platform__，独立 FCM 仅用于 Android 且不能与 UniPush 混用'
+		)
 	for (const key of ['appid', 'appkey', 'appsecret']) {
 		const value = cfg[key] || local[key]
 		if (typeof value !== 'string' || !value.trim())
@@ -345,8 +346,11 @@ export function uniAppSdk(path, target, version) {
 	const metadata = readme ? readFileSync(join(root, readme), 'utf8') : ''
 	const build = /\d+\.\d+\.\d{10}(?:-alpha)?/i
 	const archive = basename(root).match(/^Android-SDK@(\d+\.\d+)\.\d+_(\d{8})$/i)
+	// 5.42 Alpha 的传统 Android SDK 使用发布日命名，比配套编译器晚一天。
+	const alpha542 = target === 'android' && basename(root) === 'Android-SDK@5.42.82709_20261231'
 	const detected =
 		metadata.match(build)?.[0] ??
+		(alpha542 ? '5.42.2026123009-alpha' : undefined) ??
 		basename(root).match(build)?.[0] ??
 		basename(dirname(root)).match(build)?.[0] ??
 		(archive && version.startsWith(archive[1] + '.' + archive[2]) && version)

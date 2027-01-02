@@ -133,13 +133,19 @@ test('离线时可共用原 5.38 目录与新版本缓存，不跨版本或平�
 test('普通 uni-app 解压目录支持新版本，仍拒绝混用旧包', (t) => {
 	const { root, put } = fixture(t)
 	const name = 'Android-SDK@5.40.123_20270101'
+	const alphaName = 'Android-SDK@5.42.82709_20261231'
 	for (const path of [
 		'libs/lib.5plus.base-release.aar',
 		'libs/uniapp-v8-release.aar',
 		'assets/data/dcloud_properties.xml',
 		'assets/data/dcloud_control.xml'
-	])
+	]) {
 		put(name + '/SDK/' + path)
+		put(alphaName + '/SDK/' + path)
+	}
+	const alphaDir = join(root, alphaName)
+	assert.equal(uniAppSdk(alphaDir, 'android', '5.42.2026123009-alpha'), alphaDir)
+	assert.throws(() => uniAppSdk(alphaDir, 'android', stable), /不匹配/)
 	const sdk = join(root, name)
 	assert.equal(uniAppSdk(sdk, 'android', future), sdk)
 	assert.throws(() => uniAppSdk(sdk, 'android', stable))

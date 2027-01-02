@@ -173,6 +173,7 @@ async function main() {
 		const { previewUniAppPlugins } = await import('./uniapp-plugins.mjs')
 		const report = previewUniAppPlugins(project, {
 			platform: values.platform,
+			packageName: values.package ?? info.packageName,
 			workspace,
 			source
 		})
@@ -346,6 +347,7 @@ async function main() {
 		const { inspectUniAppPlugins } = await import('./uniapp-plugins.mjs')
 		const inspection = inspectUniAppPlugins(project, {
 			platform: values.platform,
+			packageName: values.package ?? info.packageName,
 			resources,
 			workspace,
 			source

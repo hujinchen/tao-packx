@@ -7,6 +7,8 @@ def packageName = providers.gradleProperty('packageName').get()
 def appKey = providers.environmentVariable('TAO_PACKX_APPKEY').get()
 def ownSigning = providers.gradleProperty('ownSigning').isPresent()
 def plan = gradle.ext.nativePlan
+if (plan.hms) pluginManager.apply('com.huawei.agconnect')
+if (plan.fcm) pluginManager.apply('com.google.gms.google-services')
 def json = groovy.json.JsonOutput
 layout.buildDirectory.set(nativeDir.parentFile)
 
@@ -105,8 +107,8 @@ dependencies {
         if (dep instanceof String) implementation dep
         else implementation(dep.coordinate) { dep.excludes.each { rule -> exclude rule } }
     }
-    if (plan.push || plan.univerify) implementation 'com.getui:gtc-dcloud:3.2.16.7'
-    if (plan.push) implementation('com.getui:gtsdk:3.3.7.0') { exclude group: 'com.getui' }
+    if ((plan.push && !plan.fcm) || plan.univerify) implementation 'com.getui:gtc-dcloud:3.2.16.7'
+    if (plan.push && !plan.fcm) implementation('com.getui:gtsdk:3.3.7.0') { exclude group: 'com.getui' }
     if (plan.univerify) {
         implementation('com.getui:gysdk:3.1.7.0') { exclude group: 'com.getui' }
     }

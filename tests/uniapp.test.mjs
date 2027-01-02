@@ -1,6 +1,6 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import AdmZip from 'adm-zip'
@@ -86,6 +86,9 @@ function androidFixture(t) {
 		'breakpad-build-release',
 		'aps-release',
 		'aps-unipush-release',
+		'aps-unipush-gp-release',
+		'aps-igexin-fcm-release',
+		'aps-fcm-release',
 		'oauth-univerify-release',
 		'oauth-weixin-release',
 		'share-weixin-release',
@@ -268,6 +271,116 @@ test('Android UniPush 替换旧推送注册，和一键登录共存且不依赖�
 			/io.dcloud.unipush/
 		)
 	}
+})
+
+test('普通 Android 六厂商按传统 SDK 取库，支持 HBuilderX 的 mi 和项目占位符', (t) => {
+	const args = androidFixture(t)
+	const native = join(args.project, 'nativeResources/android')
+	const unipush = {
+		version: '2',
+		offline: true,
+		appid: 'push',
+		appkey: 'key',
+		appsecret: 'secret',
+		hms: { appid: '111' },
+		mi: {},
+		honor: { appid: '222' },
+		meizu: { appid: 'mz', appkey: 'mk' },
+		vivo: { appid: 'v', appkey: 'vk' },
+		oppo: { appkey: 'ok', appsecret: 'os' }
+	}
+	const source = {
+		'app-plus': { modules: { Push: {} }, distribute: { sdkConfigs: { push: { unipush } } } }
+	}
+	const build = () => prepareUniAndroid({ ...args, source })
+	assert.throws(build, /XIAOMI_APP_ID/)
+	put(
+		join(native, 'manifestPlaceholders.json'),
+		JSON.stringify({ XIAOMI_APP_ID: 'mi-id', XIAOMI_APP_KEY: 'mi-key' })
+	)
+	assert.throws(build, /agconnect-services/)
+	const agc = JSON.stringify({ client: { package_name: args.packageName, app_id: '111' } })
+	put(join(native, 'agconnect-services.json'), agc)
+	assert.throws(() => prepareUniAndroid({ ...args, source, packageName: 'com.wrong' }), /包名/)
+	const cn = build()
+	assert.equal(cn.placeholders.XIAOMI_APP_KEY, 'mi-key')
+	assert.equal(cn.placeholders.OPPO_APP_SECRET, 'os')
+	assert.equal(cn.channels.length, 6)
+	for (const dep of [
+		'hwp:3.1.1',
+		'xmp:3.3.1',
+		'mzp:3.2.3',
+		'vivo:3.1.1',
+		'oppo:3.3.0',
+		'honor:3.6.0'
+	])
+		assert.ok(
+			cn.maven.some((m) => m.endsWith(':' + dep)),
+			dep
+		)
+	assert.ok(!cn.maven.some((m) => m.includes('firebase')))
+	assert.match(
+		readFileSync(join(args.dir, 'AndroidManifest.xml'), 'utf8'),
+		/android.intent.action.oppopush/
+	)
+	assert.equal(readFileSync(join(args.dir, 'hms/agconnect-services.json'), 'utf8'), agc)
+	assert.match(readFileSync(join(args.dir, 'hms/build.gradle'), 'utf8'), /TAO_PACKX_APPKEY/)
+	delete unipush.hms
+	delete unipush.oppo
+	const subset = build()
+	assert.ok(!subset.maven.some((m) => m.includes(':oppo:') || m.includes(':hwp:')))
+	assert.equal(existsSync(join(args.dir, 'hms/agconnect-services.json')), false)
+	assert.doesNotMatch(readFileSync(join(args.dir, 'AndroidManifest.xml'), 'utf8'), /oppopush/)
+})
+
+test('普通 Android 海外 UniPush 与独立 FCM 分别选择适配库和消息服务', (t) => {
+	const args = androidFixture(t)
+	const file = join(args.project, 'nativeResources/android/google-services.json')
+	const unipush = { appid: 'push', appkey: 'key', appsecret: 'secret', fcm: {} }
+	const sdkConfigs = { push: { unipush }, oauth: { univerify: { appid: 'login' } } }
+	const source = { 'app-plus': { modules: { Push: {}, OAuth: {} }, distribute: { sdkConfigs } } }
+	const build = () => prepareUniAndroid({ ...args, source })
+	assert.throws(build, /google-services/)
+	put(
+		file,
+		JSON.stringify({
+			client: [{ client_info: { android_client_info: { package_name: args.packageName } } }]
+		})
+	)
+	assert.throws(() => prepareUniAndroid({ ...args, source, packageName: 'com.wrong' }), /包名/)
+	const gp = build()
+	assert.ok(gp.libraries.some((p) => p.endsWith('aps-unipush-gp-release.aar')))
+	assert.ok(gp.libraries.some((p) => p.endsWith('aps-igexin-fcm-release.aar')))
+	assert.ok(
+		!gp.libraries.some(
+			(p) => p.endsWith('aps-unipush-release.aar') || p.endsWith('aps-fcm-release.aar')
+		)
+	)
+	assert.equal(gp.placeholders.GETUI_APP_ID, 'push')
+	assert.equal(gp.placeholders.GETUI_APPID, 'push')
+	assert.equal(gp.placeholders.GY_APP_ID, 'login')
+	assert.ok(gp.maven.includes('com.getui:sdk-for-gj:4.4.3.17'))
+	assert.ok(gp.maven.includes('com.getui.opt:fcm:3.1.2'))
+	assert.match(gp.registrationXml, /GTPushService/)
+	assert.ok(existsSync(join(args.dir, 'fcm/google-services.json')))
+	sdkConfigs.push.fcm = {}
+	assert.throws(build, /独立 FCM 不能/)
+	delete sdkConfigs.push.unipush
+	delete source['app-plus'].modules.OAuth
+	const standalone = build()
+	assert.equal(standalone.push, false)
+	assert.deepEqual(standalone.maven, ['com.google.firebase:firebase-messaging:23.2.1'])
+	assert.ok(standalone.libraries.some((p) => p.endsWith('aps-fcm-release.aar')))
+	assert.ok(!standalone.libraries.some((p) => p.includes('aps-unipush')))
+	assert.match(standalone.registrationXml, /io.dcloud.feature.fcm.FCMPushService/)
+	assert.doesNotMatch(standalone.registrationXml, /GTPushService/)
+	const xml = readFileSync(join(args.dir, 'AndroidManifest.xml'), 'utf8')
+	assert.match(xml, /io.dcloud.feature.aps.fcm.FCMVendorService" tools:node="remove"/)
+	assert.match(
+		xml,
+		/io.dcloud.feature.fcm.FCMVendorService".*com.google.firebase.MESSAGING_EVENT/
+	)
+	assert.doesNotMatch(xml, /io.dcloud.unipush/)
 })
 
 test('普通 Android 只保留内置功能与已启用的服务，项目清单可以移除同名权限', (t) => {

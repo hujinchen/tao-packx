@@ -3,6 +3,7 @@ import { writeFileSync, mkdirSync, readdirSync } from 'node:fs'
 import { join } from 'node:path'
 import {
 	addMavenRepository,
+	applyPushChannels,
 	androidSettings,
 	applyAndroidRequirements,
 	coordinate,
@@ -28,7 +29,7 @@ export const androidModuleNames = new Set([
 	'UniNView'
 ])
 
-export function androidModulePlan(project, plus, plugins, uts) {
+export function androidModulePlan(project, plus, plugins, uts, packageName) {
 	const settings = androidSettings(plus.distribute?.android)
 	const maven = []
 	const repositories = new Set()
@@ -66,8 +67,12 @@ export function androidModulePlan(project, plus, plugins, uts) {
 	const placeholdersPath = join(project, 'nativeResources/android/manifestPlaceholders.json')
 	const placeholders = readConfig(placeholdersPath)
 	const configs = plus.distribute?.sdkConfigs ?? {}
+	const standaloneFcm = !!(plus.modules?.Push && configs.push?.fcm)
+	if (standaloneFcm && Object.keys(configs.push).length !== 1)
+		throw new Error('独立 FCM 不能与 UniPush 或其他推送服务同时启用')
 	const push =
 		plus.modules?.Push &&
+		!standaloneFcm &&
 		uniPushConfig(plus, 'android', {
 			appid:
 				placeholders['plus.unipush.appid'] ||
@@ -127,11 +132,28 @@ export function androidModulePlan(project, plus, plugins, uts) {
 			}
 		}
 	}
+	const plan = { settings, maven, repositories: [...repositories], placeholders, services, wxid }
+	if (standaloneFcm) {
+		plan.standaloneFcm = true
+		applyPushChannels(project, { fcm: {} }, plan, packageName, true)
+	}
 	if (push) {
 		placeholders.GETUI_APPID = push.appid
 		for (const [key, value] of Object.entries(push)) placeholders['plus.unipush.' + key] = value
+		const cfg = configs.push?.unipush ?? {}
+		const channels = {}
+		const aliases = { mi: 'xiaomi', huawei: 'hms', google: 'fcm' }
+		const options = ['version', 'offline', 'icons', '__platform__']
+		for (const [name, value] of Object.entries(cfg)) {
+			if (!value || Object.hasOwn(push, name) || options.includes(name)) continue
+			channels[aliases[name] ?? name] = value
+		}
+		for (const name of cfg.offline?.platform ?? []) channels[aliases[name] ?? name] ??= {}
+		applyPushChannels(project, channels, plan, packageName, true)
+		if (plan.fcm) placeholders.GETUI_APP_ID = push.appid
+		plan.channels = Object.keys(channels)
 	}
-	return { settings, maven, repositories: [...repositories], placeholders, services, wxid }
+	return plan
 }
 
 // 普通 Android 离线 SDK 按功能选择库，不能把示例工程中的全部服务打入应用。
@@ -223,9 +245,18 @@ export function androidModules({
 			)
 		if (name === 'Push') {
 			include('aps-release')
-			include('aps-unipush-release')
 			const impl = 'io.dcloud.feature.aps.APSFeatureImpl'
 			const push = register(features, 'feature', 'Push', impl)
+			allow('POST_NOTIFICATIONS')
+			if (plan.standaloneFcm) {
+				include('aps-fcm-release')
+				register(push, 'module', 'fcm', 'io.dcloud.feature.fcm.FCMPushService')
+				continue
+			}
+			if (plan.fcm) {
+				include('aps-unipush-gp-release')
+				include('aps-igexin-fcm-release')
+			} else include('aps-unipush-release')
 			register(push, 'module', 'unipush', 'io.dcloud.feature.unipush.GTPushService')
 			let services = properties.getElementsByTagName('services')[0]
 			if (!services)
@@ -233,7 +264,6 @@ export function androidModules({
 					properties.createElement('services')
 				)
 			register(services, 'service', 'push', impl)
-			allow('POST_NOTIFICATIONS')
 			continue
 		}
 		if (name === 'Webview-x5') {

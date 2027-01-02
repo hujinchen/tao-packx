@@ -315,7 +315,7 @@ test('普通 Android 在预检时检查 SDK、离线插件依赖和 ABI', (t) =>
 	assert.match(report()[0], /exclude/)
 })
 
-test('普通项目推送缺参数、启用厂商通道时不能风险打包', (t) => {
+test('普通项目推送缺参数或渠道配置不完整时不能风险打包，iOS 只使用共用的个推参数', (t) => {
 	const project = fixture(t)
 	const unipush = { appid: 'test', appkey: 'dev' }
 	const source = {
@@ -327,7 +327,21 @@ test('普通项目推送缺参数、启用厂商通道时不能风险打包', (t
 		unipush.appsecret = 'test'
 		assert.equal(inspect().ready, true)
 		unipush.fcm = {}
-		assert.throws(() => pluginsForBuild(inspect(), true), /FCM/)
+		if (platform === 'android') {
+			assert.throws(() => pluginsForBuild(inspect(), true), /FCM.*google-services/)
+			unipush.mi = {}
+			assert.throws(() => pluginsForBuild(inspect(), true), /不能同时/)
+			delete unipush.mi
+		} else {
+			assert.deepEqual(inspect().modulePlan.info.getui, {
+				appid: 'test',
+				appkey: 'dev',
+				appsecret: 'test'
+			})
+			source['app-plus'].distribute.sdkConfigs.push.fcm = {}
+			assert.throws(() => pluginsForBuild(inspect(), true), /FCM/)
+			delete source['app-plus'].distribute.sdkConfigs.push.fcm
+		}
 		delete unipush.fcm
 		delete unipush.appsecret
 	}

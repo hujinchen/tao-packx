@@ -63,7 +63,53 @@ node packx.mjs "D:\App\demo" --sdk "D:\DCloud\Android-SDK" --online
 
 ## 普通 uni-app 推送
 
-在 `app-plus.modules` 启用 `Push`，并在 `app-plus.distribute.sdkConfigs.push.unipush` 填写 `appid`、`appkey` 和 `appsecret`。也可在 `nativeResources/android/manifestPlaceholders.json` 中填写 `plus.unipush.appid`、`plus.unipush.appkey` 和 `plus.unipush.appsecret`。目前仅支持国内基础通道。
+在 `app-plus.modules` 启用 `"Push": {}`。国内 UniPush、海外 UniPush 和独立 FCM 三选一。下面示例是 **`app-plus.distribute.sdkConfigs.push` 的完整内容**。首次构建请允许 Gradle 联网。
+
+### 国内 UniPush
+
+按需保留厂商节点。只使用个推基础通道时，保留 `appid`、`appkey`、`appsecret` 即可。
+
+```json
+{
+	"unipush": {
+		"version": "2",
+		"offline": true,
+		"appid": "个推应用 ID",
+		"appkey": "个推客户端 Key",
+		"appsecret": "个推客户端 Secret",
+		"hms": { "appid": "华为应用 ID" },
+		"honor": { "appid": "荣耀应用 ID" },
+		"mi": { "appid": "小米应用 ID", "appkey": "小米应用 Key" },
+		"meizu": { "appid": "魅族应用 ID", "appkey": "魅族应用 Key" },
+		"vivo": { "appid": "vivo 应用 ID", "appkey": "vivo 应用 Key" },
+		"oppo": { "appkey": "OPPO 应用 Key", "appsecret": "OPPO 应用 Secret" }
+	}
+}
+```
+
+- 小米使用 HBuilderX 的 `mi`，兼容 `xiaomi`。启用华为时，将 AppGallery Connect 下载的 `agconnect-services.json` 放在 `nativeResources/android/`，核对最终包名和华为 AppID。还需在 UniPush 后台开通并配置对应厂商。
+- 也可保留空的厂商节点，把客户端参数作为字符串放进 `nativeResources/android/manifestPlaceholders.json`。个推使用 `plus.unipush.appid`、`plus.unipush.appkey`、`plus.unipush.appsecret`。厂商使用[同一套占位符](vapor-services.md#android)。同时启用一键登录时，另填 `oauth.univerify.appid` 或 `GY_APP_ID`。
+
+### 海外 UniPush 与独立 FCM
+
+两种方式都需要将 Firebase 下载的 `google-services.json` 放在 `nativeResources/android/`，其中应包含最终 Android 包名对应的客户端。
+
+通过个推接入 FCM 时，移除所有国内厂商节点，按下方内容填写。
+
+```json
+{
+	"unipush": {
+		"appid": "海外个推应用 ID",
+		"appkey": "个推客户端 Key",
+		"appsecret": "个推客户端 Secret",
+		"fcm": {}
+	}
+}
+```
+
+直接使用 Firebase 时，将整个 `sdkConfigs.push` 设为 `{ "fcm": {} }`。这个 Android 专用配置无需个推参数，会注册独立的 FCM 消息服务。普通 iOS 仍使用 UniPush 和 APNs。两端共用 `unipush` 时，iOS 只读取个推参数。
+
+安装包和原生构建缓存包含客户端参数，勿在项目中放入服务端密钥。发布前使用真实签名、匹配的 AppKey 和服务账号验证注册、离线收信和通知点击。FCM 需在具备 Google Play 服务的设备上验证。详见 [DCloud 推送模块配置](https://nativesupport.dcloud.net.cn/AppDocs/usemodule/androidModuleConfig/push.html)和 [5.42 实测记录](sdk-5.42.md#普通-uni-app-android-推送)。
 
 ## Vapor 原生模块
 

@@ -197,6 +197,91 @@ const pushChannels = {
 	]
 }
 
+// 传统离线 SDK 的国内个推版本与 Vapor 不同，三个厂商适配库也要配套。
+const classicChannels = {
+	...pushChannels,
+	hms: ['com.getui.opt:hwp:3.1.1', 'com.huawei.hms:push:6.11.0.300'],
+	oppo: ['com.assist-v3:oppo:3.3.0', ...pushChannels.oppo.slice(1)],
+	vivo: ['com.assist-v3:vivo:3.1.1']
+}
+
+export function applyPushChannels(project, push, plan, packageName, classic = false) {
+	const channels = Object.keys(push).filter((key) => key !== 'appid')
+	if (channels.includes('gp') || channels.includes('fcm')) {
+		if (channels.some((key) => !['gp', 'fcm'].includes(key)))
+			throw new Error('FCM 与国内推送通道不能同时启用')
+		plan.fcm = true
+	}
+	for (const name of channels) {
+		if (name === 'mainland' || (name === 'gp' && push.fcm)) continue
+		const channel = name === 'gp' ? 'fcm' : name
+		if (!Object.hasOwn(pushChannels, channel)) throw new Error('未知 uni-push 通道 ' + name)
+		if (plan.standaloneFcm) plan.maven.push('com.google.firebase:firebase-messaging:23.2.1')
+		else plan.maven.push(...(classic ? classicChannels : pushChannels)[channel])
+		if (channel === 'fcm') continue
+		if (channel === 'honor') plan.repositories.push('https://developer.hihonor.com/repo/')
+		if (channel === 'hms') {
+			plan.repositories.push('https://developer.huawei.com/repo/')
+			plan.hms = true
+		}
+		const fields =
+			channel === 'oppo'
+				? ['KEY', 'SECRET']
+				: ['honor', 'hms'].includes(channel)
+					? ['ID']
+					: ['ID', 'KEY']
+		for (const field of fields) {
+			const key = (channel === 'hms' ? 'HUAWEI' : channel.toUpperCase()) + '_APP_' + field
+			const value = push[name]?.['app' + field.toLowerCase()] || plan.placeholders[key]
+			if (typeof value !== 'string' || !value.trim())
+				throw new Error('uni-push.' + name + ' 缺少 ' + key)
+			plan.placeholders[key] = value.trim()
+		}
+	}
+	if (plan.hms || plan.fcm) {
+		const file = plan.hms ? 'agconnect-services.json' : 'google-services.json'
+		const path = join(project, 'nativeResources/android', file)
+		if (!existsSync(path))
+			throw new Error(
+				(plan.fcm ? 'FCM' : '华为推送') + ' 缺少 nativeResources/android/' + file
+			)
+		if (packageName) {
+			const data = readConfig(path)
+			if (
+				plan.fcm &&
+				!data.client?.some(
+					(c) => c.client_info?.android_client_info?.package_name === packageName
+				)
+			)
+				throw new Error(file + ' 中没有匹配 Android 包名 ' + packageName + ' 的客户端')
+			if (plan.hms) {
+				const app =
+					data.appInfos?.find((c) => c.package_name === packageName) ?? data.client
+				if (
+					app?.package_name !== packageName ||
+					String(app.app_id) !== plan.placeholders.HUAWEI_APP_ID
+				)
+					throw new Error(file + ' 与 Android 包名或 HUAWEI_APP_ID 不匹配')
+			}
+		}
+		plan.pushConfig = file
+	}
+}
+
+export function copyPushConfig(project, dir, plan, template) {
+	if (!plan.pushConfig) return
+	const appDir = join(dir, plan.fcm ? 'fcm' : 'hms')
+	mkdirSync(appDir, { recursive: true })
+	copyFileSync(
+		join(project, 'nativeResources/android', plan.pushConfig),
+		join(appDir, plan.pushConfig)
+	)
+	copyFileSync(
+		join(import.meta.dirname, template, 'app/build.gradle'),
+		join(appDir, 'build.gradle')
+	)
+}
+
 export function vaporAndroidPlan(project, source, exported, availableSdkFiles, packageName) {
 	const config = (exported ?? source)['app-android']?.distribute ?? {}
 	const settings = { ...source.app?.distribute?.android, ...source['app-android']?.distribute }
@@ -249,62 +334,7 @@ export function vaporAndroidPlan(project, source, exported, availableSdkFiles, p
 			throw new Error(
 				'uni-push 缺少个推 AppID，请在 nativeResources/android/manifestPlaceholders.json 设置 PUSH_APPID'
 			)
-		const channels = Object.keys(push).filter((key) => key !== 'appid')
-		if (channels.includes('gp') || channels.includes('fcm')) {
-			if (channels.some((key) => !['gp', 'fcm'].includes(key)))
-				throw new Error('FCM 与国内推送通道不能同时启用')
-			plan.fcm = true
-		}
-		for (const name of channels) {
-			if (name === 'mainland' || (name === 'gp' && push.fcm)) continue
-			const channel = name === 'gp' ? 'fcm' : name
-			if (!Object.hasOwn(pushChannels, channel)) throw new Error('未知 uni-push 通道 ' + name)
-			plan.maven.push(...pushChannels[channel])
-			if (channel === 'fcm') continue
-			if (channel === 'honor') plan.repositories.push('https://developer.hihonor.com/repo/')
-			if (channel === 'hms') {
-				plan.repositories.push('https://developer.huawei.com/repo/')
-				plan.hms = true
-			}
-			const fields =
-				channel === 'oppo'
-					? ['KEY', 'SECRET']
-					: ['honor', 'hms'].includes(channel)
-						? ['ID']
-						: ['ID', 'KEY']
-			for (const field of fields) {
-				const key = (channel === 'hms' ? 'HUAWEI' : channel.toUpperCase()) + '_APP_' + field
-				const value = push[name]?.['app' + field.toLowerCase()] || placeholders[key]
-				if (typeof value !== 'string' || !value.trim())
-					throw new Error('uni-push.' + name + ' 缺少 ' + key)
-				plan.placeholders[key] = value
-			}
-		}
-		if (plan.hms || plan.fcm) {
-			const file = plan.hms ? 'agconnect-services.json' : 'google-services.json'
-			const path = join(project, 'nativeResources/android', file)
-			if (!existsSync(path)) throw new Error('推送缺少 nativeResources/android/' + file)
-			if (packageName) {
-				const data = readConfig(path)
-				if (
-					plan.fcm &&
-					!data.client?.some(
-						(c) => c.client_info?.android_client_info?.package_name === packageName
-					)
-				)
-					throw new Error(file + ' 中没有匹配 Android 包名 ' + packageName + ' 的客户端')
-				if (plan.hms) {
-					const app =
-						data.appInfos?.find((c) => c.package_name === packageName) ?? data.client
-					if (
-						app?.package_name !== packageName ||
-						String(app.app_id) !== plan.placeholders.HUAWEI_APP_ID
-					)
-						throw new Error(file + ' 与 Android 包名或 HUAWEI_APP_ID 不匹配')
-				}
-			}
-			plan.pushConfig = file
-		}
+		applyPushChannels(project, push, plan, packageName)
 		Object.assign(plan.placeholders, {
 			GETUI_APPID: id,
 			GETUI_APP_ID: id,
@@ -381,18 +411,7 @@ export function prepareNative(
 	}
 
 	mkdirSync(dir, { recursive: true })
-	if (plan.pushConfig) {
-		const appDir = join(dir, plan.fcm ? 'fcm' : 'hms')
-		mkdirSync(appDir, { recursive: true })
-		copyFileSync(
-			join(project, 'nativeResources/android', plan.pushConfig),
-			join(appDir, plan.pushConfig)
-		)
-		copyFileSync(
-			join(import.meta.dirname, 'android/app/build.gradle'),
-			join(appDir, 'build.gradle')
-		)
-	}
+	copyPushConfig(project, dir, plan, 'android')
 	const template = join(import.meta.dirname, 'android/app/src/main/AndroidManifest.xml')
 	const main = xml(readFileSync(template, 'utf8'), template)
 	const app = main.getElementsByTagName('application')[0]

@@ -14,7 +14,7 @@
 - Android 不包含 `uni-oauth-apple` 和 `uni-virtualPayment`。iOS 没有单独的 `uni-createIntersectionObserver`、`uni-createRequestPermissionListener`、`uni-installApk`、`uni-requestSystemPermission`、`uni-weixin-common` 源码。iOS 的可移动组件已在运行库中实现。
 - 两端均可解析 `uni-verify`、`uni-facialVerify` 和 `uni-push`。9 个 `uni-push-*` 标识（fcm、gp、hms、honor、mainland、meizu、oppo、vivo、xiaomi）是 Android 通道配置，归入 `uni-push`。iOS 通过 APNs 推送，这 9 个标识计入其他平台。详见[认证与推送配置](vapor-services.md)。
 - 基础广告可选。5.42 比 5.41 多出的 `uniad-gromore-content-release.aar` 属于增强广告，不在 110 个独立标识内。GroMore 等增强渠道未接入。
-- 普通 uni-app 单独使用传统离线 SDK。对比 HBuilderX 5.39、5.42 标准基座，Android 的功能和服务商名称、iOS 的内嵌 Framework 名称一致。本次未取得 5.42 传统离线 SDK，不能据此确认普通项目的构建兼容性。
+- 上表只统计 Vapor。普通 uni-app 的 Android 推送已使用对应版本的传统 SDK 单独构建，普通 iOS 尚未用 5.42 归档。
 
 ## 实测与复现
 
@@ -29,3 +29,13 @@
 Android 官方离线压缩包名中的编号为 `101760`。读取 `assets/uni-app-x-vapor.properties`，离线运行库和第 3 项中两份成品的 `innerVersion` 均为 `101765`，本机 HBuilderX Alpha 标准基座为 `101761`。三者的 `hxVersion` 均为 `5.42`。如遇运行差异，应在同一设备上对比。
 
 详见 [Android 配置](android.md#vapor-原生模块)、[iOS 配置](ios.md#vapor-原生模块) 和 DCloud 的 [模块摇树与配置](https://doc.dcloud.net.cn/uni-app-x/collocation/manifest-modules.html)。
+
+## 普通 uni-app Android 推送
+
+使用 [DCloud 官方传统 SDK](https://nativesupport.dcloud.net.cn/AppDocs/download/android.html) 和同版本 HBuilderX 导出 Vue 3 资源。5.42 Alpha 的压缩包为 `Android-SDK@5.42.82709_20261231.zip`，发布日期与编译器日期相差一天。工具已支持直接选择原名解压目录。
+
+在 5.39 正式版和 5.42 Alpha 各构建 5 个 arm64-v8a 独立 APK，分别为国内基础推送、国内六厂商加一键登录、海外 UniPush FCM 加一键登录、仅海外 UniPush FCM、独立 Firebase FCM。5.42 另为两种带一键登录的组合构建了调试基座。已核对签名、资源版本、DEX 类定义、推送注册、合并清单和渠道隔离。
+
+- 海外 UniPush 使用 `aps-unipush-gp-release.aar` 和 `aps-igexin-fcm-release.aar`。统一 `GETUI_APP_ID` 和 `GETUI_APPID` 以解决 `PUSH_APPID` 合并冲突，一键登录保留独立的 `GY_APP_ID`。
+- 两版独立 FCM 的 `aps-fcm-release.aar` 都把接收服务写成了 `io.dcloud.feature.aps.fcm.FCMVendorService`。成品清单移除该项，注册实际存在的 `io.dcloud.feature.fcm.FCMVendorService`。
+- 测试使用模拟参数和测试签名，未验证真实服务送达。国内个推 SDK 会引入后台定位、查询应用列表等权限，个验还会引入修改系统设置权限，请按[构建报告](build-baseline.md)核对。配置示例见[普通 uni-app 推送](android.md#普通-uni-app-推送)。
