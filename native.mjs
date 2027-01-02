@@ -186,6 +186,9 @@ export function vaporAndroidPlan(project, source, exported, availableSdkFiles) {
 	if (ad) {
 		delete modules['uni-ad-dom2']
 		modules['uni-ad'] ??= {}
+	} else {
+		delete modules['uni-ad']
+		delete modules['uni-ad-dom2']
 	}
 	const plan = {
 		...androidSettings(settings, { ...config, minSdkVersion: config.minSdkVersion ?? 23 }),

@@ -376,7 +376,13 @@ async function main() {
 				'iOS 请使用 --bundle 和 --profile；--package、--sign、--online 仅用于 Android'
 			)
 		const { buildIos, checkXcode, checkIosSigning } = await import('./ios.mjs')
-		console.log(await checkXcode(classic || vaporIos.selected.has('uni-map-tencent')))
+		console.log(
+			await checkXcode(
+				classic ||
+					vaporIos.selected.has('uni-map-tencent') ||
+					vaporIos.selected.has('uni-barcode-scanning')
+			)
+		)
 		const { profile } = values
 		const { bundle, ...sign } = await checkIosSigning({
 			push: classic && !!source['app-plus']?.modules?.Push,
@@ -533,6 +539,17 @@ async function main() {
 			'-PnativeDir=' + nativeDir,
 			'-PpackageName=' + packageName,
 			...(classic ? [] : ['-PvaporSdk=' + resolve(sdk)]),
+			// 七牛推流 JAR 仍引用 android.arch.lifecycle 和旧版 Support 库。
+			...(!classic && native.modules.includes('uni-live-pusher')
+				? ['-Pandroid.enableJetifier=true']
+				: []),
+			// 5.42 两个无资源定位库都声明 io.dcloud.nativeresouce，保留合并器的警告。
+			...(!classic &&
+			tool.version === '5.42.2026123009-alpha' &&
+			native.sdkFiles.includes('uni-location-amap-release.aar') &&
+			native.sdkFiles.includes('uni-location-tencent-release.aar')
+				? ['-Pandroid.uniquePackageNames=false']
+				: []),
 			...(values.online ? [] : ['--offline']),
 			...(values.sign ? ['-PownSigning=true'] : [])
 		],

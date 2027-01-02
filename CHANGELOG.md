@@ -1,5 +1,11 @@
 # 更新日志
 
+## 未发布
+
+- 固定 [Vapor 5.42 Alpha](docs/sdk-5.42.md) 双端 SDK 下载地址和校验值，补齐高德定位配置。
+- 修复 Android 直播推流依赖冲突、后台音频和画布依赖缺失，以及两端平台配置中的空广告节点仍引入广告库的问题。
+- 修复 iOS 可移动组件、扫码、画布、视频、WebView、加载组件、通讯录、热更新和微信商家转账的依赖或注册遗漏，补充 Apple 登录及按模块生成的用途说明。
+
 ## [1.7.0](https://github.com/hujinchen/tao-packx/compare/v1.6.0...v1.7.0)
 
 - 修复 Vapor Android 使用 `uni-swiper` 时未按所选 SDK 接入交叉观察器模块的问题。

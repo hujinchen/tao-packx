@@ -259,6 +259,50 @@ test('官方模块递归补齐依赖并合并同名服务，缺失凭据和冲�
 	assert.throws(() => resolveModules({ 'uni-ad-gdt': {} }), /尚未适配/)
 })
 
+test('Vapor 5.42 按需选择定位、画布、后台音频和推流依赖，空广告配置不引入库', (t) => {
+	const { plan } = fixture(t, {
+		modules: {
+			'uni-location': { amap: { key: 'amap-key' }, tencent: { key: 'tx-key' } },
+			'uni-ad': {},
+			'uni-canvas': {},
+			'uni-movable': {},
+			'uni-getBackgroundAudioManager': {},
+			'uni-live-pusher': {}
+		}
+	})
+	const data = plan()
+	assert.equal(data.metadata['com.amap.api.v2.apikey'], 'amap-key')
+	assert.equal(data.metadata.TencentMapSDK, 'tx-key')
+	assert.deepEqual(
+		data.providers.map((p) => p.name),
+		['amap', 'tencent']
+	)
+	assert.equal(
+		data.providers[0].class,
+		'uts.sdk.modules.DCloudUniLocationAmap.UniLocationAmapProviderImpl'
+	)
+	for (const name of [
+		'uni-location-amap',
+		'uni-movable',
+		'uni-canvas-component',
+		'uni-canvas-dom2'
+	])
+		assert.ok(data.sdkFiles.includes(name + '-release.aar'), name)
+	assert.ok(data.sdkFiles.includes('pldroid-media-streaming-3.1.6.jar'))
+	assert.ok(data.maven.includes('com.amap.api:location:11.3.101'))
+	assert.ok(data.maven.includes('androidx.media:media:1.7.0'))
+	assert.ok(!data.sdkFiles.some((name) => name.startsWith('uni-ad-')))
+	assert.throws(() => resolveModules({ 'uni-location': { amap: {} } }), /amap.key/)
+	for (const name of [
+		'uni-push-fcm',
+		'uni-push-hms',
+		'uni-verify',
+		'uni-facialVerify',
+		'uni-ad-gromore-content'
+	])
+		assert.throws(() => resolveModules({ [name]: {} }), /尚未适配/)
+})
+
 test('uni-swiper 仅在 SDK 提供观察器模块时接入对应依赖', (t) => {
 	const { project, put, plan } = fixture(t, { modules: { 'uni-swiper': {} } })
 	const sdk = join(project, 'sdk')

@@ -36,6 +36,16 @@ const releases = {
 			'UniAppXSDK-iOS-Vapor@5.39.zip',
 			'a5b46752740c58dbee82e71b6fe9db66cc3df5843e9396589dffdeb688e77a43'
 		]
+	},
+	'5.42.2026123009-alpha': {
+		android: [
+			'Android-uni-app-x-vapor-SDK@101760-5.42.zip',
+			'9d8b8dce8a6066e4e62648b8adbc6d5dca3eb216d0f4b84a783ebda489f3e284'
+		],
+		ios: [
+			'UniAppXSDK-iOS-Vapor@5.42.zip',
+			'04dea3d041e2b543005dee720a4c57623a4eee231603f7bf15e5cd58c42735ad'
+		]
 	}
 }
 const base = 'https://web-ext-storage.dcloud.net.cn/uni-app-x/sdk/'

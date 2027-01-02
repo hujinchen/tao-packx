@@ -59,7 +59,12 @@ node packx.mjs /path/to/project --platform ios \
 
 默认最低系统版本为 iOS 15，插件要求更高时取最高值。微信登录、支付和分享在 `app-ios.distribute.modules` 对应服务节点配置 `appid` 和 `universalLink`。支付宝支付建议明确填写回调 `scheme` 或 `appid`，并核对最终回调地址。
 
-Vapor iOS 支持系统定位、腾讯定位和腾讯地图。定位需在 `Info.plist` 或 `privacyDescription` 中填写 `NSLocationWhenInUseUsageDescription`。腾讯服务使用项目模块配置中的 `uni-location.tencent`、`uni-getLocation.tencent` 或 `uni-map.tencent`，并填写腾讯位置服务 Key。腾讯地图和声明了 Pod 依赖的插件还需要 CocoaPods。
+Vapor iOS 支持系统定位、腾讯定位和腾讯地图。定位需在 `Info.plist` 或 `privacyDescription` 中填写 `NSLocationWhenInUseUsageDescription`。腾讯服务使用项目模块配置中的 `uni-location.tencent`、`uni-getLocation.tencent` 或 `uni-map.tencent`，并填写腾讯位置服务 Key。腾讯地图、扫码和声明了 Pod 依赖的插件还需要 CocoaPods。扫码使用 `GoogleMLKit/BarcodeScanning`。
+
+- 高德定位使用 `uni-location.amap.key` 或 `Info.plist` 中的 `AMapAPIKey`。5.42 离线 SDK 只提供适配源码，需要按高德授权要求将 `AMapLocationKit.xcframework` 和 `AMapFoundationKit.xcframework` 放入 `nativeResources/ios/Frameworks/`。
+- Apple 登录配置 `uni-oauth.apple: {}`，签名需具备 Sign in with Apple 能力。微信商家转账使用 `uni-requestMerchantTransfer`，填写 `appid` 和 `universalLink`，可复用微信支付配置。
+- 按模块补齐通讯录、日历、蓝牙、运动、指南针、Face ID、音视频用途说明。启用后台音频时合并 `UIBackgroundModes` 的 `audio`。发布前请按实际用途修改默认文案。
+- [5.42 检查记录](sdk-5.42.md)列出了验证范围和未接入的模块。
 
 ### 基础广告
 

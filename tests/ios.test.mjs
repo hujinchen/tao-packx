@@ -78,6 +78,88 @@ test('Vapor iOS 只注册选中的服务，共用微信回调并保留已有配�
 	assert.equal(pay.CFBundleURLTypes[0].CFBundleURLSchemes[0], 'alixUNI123')
 })
 
+test('Vapor 5.42 按组件及间接依赖生成 iOS 注册表，保留热更新实现', () => {
+	const { selected, registry } = resolveIosModules({
+		'uni-movable': {},
+		'uni-scanCode': {},
+		'uni-canvas-dom2': {},
+		'uni-showLoading': {},
+		'uni-editor': {},
+		'uni-video': {},
+		'uni-live-player': {},
+		'uni-live-pusher': {},
+		'uni-install-wgt': {}
+	})
+	assert.ok(!selected.has('uni-movable'))
+	for (const key of [
+		'uni-install-wgt',
+		'uni-zstd-decompress',
+		'uni-fileSystemManager',
+		'uni-web-view',
+		'uni-camera',
+		'uni-loading'
+	])
+		assert.ok(selected.has(key), key)
+	assert.deepEqual(
+		registry.components.map((c) => c.delegateClass).sort(),
+		[
+			'Camera',
+			'Canvas',
+			'Input',
+			'LivePlayer',
+			'LivePusher',
+			'Loading',
+			'Textarea',
+			'Video',
+			'WebView'
+		].map((name) => 'Uni' + name + 'ElementRegister')
+	)
+	assert.ok(registry.hooksClasses.includes('UTSSDKModulesDCloudUniBarcodeScanningAppHookProxy'))
+	assert.ok(resolveIosModules({ 'uni-phoneContact': {} }).selected.has('uni-media'))
+	for (const key of [
+		'uni-createIntersectionObserver',
+		'uni-createRequestPermissionListener',
+		'uni-installApk',
+		'uni-requestSystemPermission',
+		'uni-weixin-common'
+	])
+		assert.throws(() => resolveIosModules({ [key]: {} }), /Android 模块/)
+	assert.deepEqual(
+		resolveIosModules().registry.components.map((c) => c.delegateClass),
+		['UniInputElementRegister', 'UniTextareaElementRegister']
+	)
+})
+
+test('Vapor iOS 苹果登录、高德定位和微信商家转账分别使用自己的配置', () => {
+	const info = {}
+	const entitlements = {}
+	const { registry } = resolveIosModules(
+		{ 'uni-oauth': { apple: {} }, 'uni-location': { amap: { key: 'demo' } } },
+		info,
+		entitlements
+	)
+	assert.equal(info.AMapAPIKey, 'demo')
+	assert.equal(info.WeChat, undefined)
+	assert.deepEqual(entitlements['com.apple.developer.applesignin'], ['Default'])
+	assert.deepEqual(
+		registry.providers.map((p) => p.class),
+		[
+			'UTSSDKModulesDCloudUniOauthAppleUniOAuthAppleProviderImpl',
+			'UTSSDKModulesDCloudUniLocationAmapUniLocationAmapProviderImpl'
+		]
+	)
+	assert.throws(() => resolveIosModules({ 'uni-location': { amap: {} } }), /amap.key/)
+	const wx = { appid: 'wx123', universalLink: 'https://example.com/wx/' }
+	const transfer = resolveIosModules({ 'uni-requestMerchantTransfer': wx }, info, entitlements)
+	assert.deepEqual(info.WeChat, wx)
+	assert.ok(
+		transfer.registry.hooksClasses.includes(
+			'UTSSDKModulesDCloudUniRequestMerchantTransferWxpayManagerHookProxy'
+		)
+	)
+	assert.equal(transfer.registry.providers.length, 0)
+})
+
 test('Vapor iOS 按媒体模块补齐用途说明，保留自定义文案和文件共享设置', (t) => {
 	const dir = mkdtempSync(join(tmpdir(), 'packx-media-'))
 	t.after(() => rmSync(dir, { recursive: true, force: true }))
@@ -149,6 +231,7 @@ test('Vapor 两端读取共享广告配置，兼容平台导出并拒绝缺失�
 	modules['uni-ad'] = {}
 	assert.equal(vaporAndroidPlan(dir, shared).ad, undefined)
 	assert.equal(vaporIosPlan(dir, shared).ad, undefined)
+	assert.ok(!vaporIosPlan(dir, { 'app-ios': shared.app }).selected.has('uni-ad-dom2'))
 	assert.ok(!vaporAndroidPlan(dir, shared).sdkFiles.some((name) => name.startsWith('uni-ad-')))
 	modules['uni-ad'] = { unionid: '' }
 	assert.throws(() => vaporAndroidPlan(dir, shared), /缺少联盟 ID/)

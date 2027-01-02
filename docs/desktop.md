@@ -100,7 +100,7 @@ AppKey 和签名密码默认只用于本次打包。个人电脑可分别勾选�
 
 ## 开发工具升级与 SDK 匹配
 
-- **Vapor** 根据 HBuilderX 的完整版本号或 HBuilder V 内置的 HBuilderX 版本选择 SDK。在安装工具链或打包时，先查本地缓存。5.38 Alpha（`5.38.2026112503-alpha`）和 5.39 正式版（`5.39.2026120809`）内置官方地址和 SHA-256 校验值。其他版本从 DCloud [Android](https://doc.dcloud.net.cn/uni-app-x/native/download/android.html) 或 [iOS](https://doc.dcloud.net.cn/uni-app-x/native/download/ios.html) 下载页查找对应版本的蒸汽模式直链，首次下载后记录 SHA-256 用于后续缓存校验。
+- **Vapor** 根据 HBuilderX 的完整版本号或 HBuilder V 内置的 HBuilderX 版本选择 SDK。在安装工具链或打包时，先查本地缓存。5.38 Alpha（`5.38.2026112503-alpha`）、5.39 正式版（`5.39.2026120809`）和 [5.42 Alpha](sdk-5.42.md)（`5.42.2026123009-alpha`）内置官方地址和 SHA-256 校验值。其他版本从 DCloud [Android](https://doc.dcloud.net.cn/uni-app-x/native/download/android.html) 或 [iOS](https://doc.dcloud.net.cn/uni-app-x/native/download/ios.html) 下载页查找对应版本的蒸汽模式直链，首次下载后记录 SHA-256 用于后续缓存校验。
 - **缓存** 新版 SDK 保存在工作目录的 `.local/vapor-sdk/<平台>/<完整版本>/`，已安装的 5.38 旧目录仍可直接使用。升级后首次下载需要联网，`--online` 只控制 Gradle 依赖下载。导出时检查资源编译器版本、AppID 和更新时间。官网缺少精确匹配的直链、CLI 不支持目标平台或原生工程不兼容时会停止，不跨版本混用。
 - **普通 uni-app** 仍需手动下载传统离线 SDK。桌面端按平台和完整版本记住所选路径。默认目录为 `.local/uniapp-sdk/android/<完整版本>/` 和 `.local/uniapp-sdk/ios/<完整版本>/SDK/`。切换版本后选择相应的传统 SDK 即可。
 

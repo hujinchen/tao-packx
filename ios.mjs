@@ -135,12 +135,13 @@ const base =
 		' '
 	)
 const builtIn = new Set(
-	'uni-image uni-text uni-view uni-scroll-view uni-list-view uni-waterflow uni-swiper uni-page-container uni-navigator uni-match-media uni-progress uni-picker uni-rich-text uni-rich-text-native uni-getAccessibilityInfo'.split(
+	'uni-image uni-text uni-view uni-scroll-view uni-list-view uni-waterflow uni-swiper uni-movable uni-page-container uni-navigator uni-match-media uni-progress uni-picker uni-rich-text uni-rich-text-native uni-getAccessibilityInfo'.split(
 		' '
 	)
 )
 const dependencies = {
 	'uni-previewImage': ['uni-media'],
+	'uni-phoneContact': ['uni-media'],
 	'uni-share-weixin': ['uni-network'],
 	'uni-chooseMedia': ['uni-media'],
 	'uni-camera': ['uni-media'],
@@ -159,7 +160,9 @@ const dependencies = {
 const iosProviders = {
 	'uni-location-system': ['LocationSystemUniLocationSystem'],
 	'uni-location-tencent': ['LocationTencentUniLocationTencent'],
+	'uni-location-amap': ['LocationAmapUniLocationAmap'],
 	'uni-oauth-weixin': ['OauthWeixinUniOAuthWeixin', 'OauthWeixinWxlogin'],
+	'uni-oauth-apple': ['OauthAppleUniOAuthApple'],
 	'uni-payment-wxpay': ['PaymentWxpayUniPaymentWxpay', 'PaymentWxpayWxpay'],
 	'uni-payment-alipay': ['PaymentAlipayUniPaymentAlipay', 'PaymentAlipayAlipay'],
 	'uni-share-weixin': ['ShareWeixinUniShareWeixin', 'ShareWeixinWxShare']
@@ -167,6 +170,7 @@ const iosProviders = {
 const serviceModules = new Set(['uni-location', 'uni-payment', 'uni-share', 'uni-oauth'])
 const aliases = {
 	'uni-getLocation': 'uni-location',
+	'uni-createWebviewContext': 'uni-web-view',
 	'uni-map': 'uni-map-tencent',
 	'uni-ad': 'uni-ad-dom2'
 }
@@ -176,6 +180,16 @@ export function resolveIosModules(modules = {}, info = {}, entitlements = {}, ap
 	const configs = {}
 	for (const [name, data] of Object.entries(modules)) {
 		if (builtIn.has(name)) continue
+		if (
+			[
+				'uni-createIntersectionObserver',
+				'uni-createRequestPermissionListener',
+				'uni-installApk',
+				'uni-requestSystemPermission',
+				'uni-weixin-common'
+			].includes(name)
+		)
+			throw new Error(name + ' 是 Android 模块，请检查 app-ios.distribute.modules')
 		const key = aliases[name] ?? name
 		if (name === 'uni-map' && Object.keys(data).some((k) => k !== 'tencent'))
 			throw new Error('Vapor iOS uni-map 仅适配腾讯地图')
@@ -222,7 +236,23 @@ export function resolveIosModules(modules = {}, info = {}, entitlements = {}, ap
 		{ delegateClass: 'UniInputElementRegister' },
 		{ delegateClass: 'UniTextareaElementRegister' }
 	]
-	if (selected.has('uni-map-tencent')) components.push({ delegateClass: 'UniMapElementRegister' })
+	for (const [name, type] of Object.entries({
+		'uni-map-tencent': 'Map',
+		'uni-camera': 'Camera',
+		'uni-canvas-dom2': 'Canvas',
+		'uni-loading': 'Loading',
+		'uni-video': 'Video',
+		'uni-web-view': 'WebView',
+		'uni-live-player': 'LivePlayer',
+		'uni-live-pusher': 'LivePusher'
+	}))
+		if (selected.has(name)) components.push({ delegateClass: 'Uni' + type + 'ElementRegister' })
+	if (selected.has('uni-barcode-scanning'))
+		hooksClasses.push('UTSSDKModulesDCloudUniBarcodeScanningAppHookProxy')
+	if (selected.has('uni-requestMerchantTransfer')) {
+		hooksClasses.push('UTSSDKModulesDCloudUniRequestMerchantTransferWxpayManagerHookProxy')
+		configs['uni-requestMerchantTransfer'] = modules['uni-requestMerchantTransfer']
+	}
 	if (selected.has('uni-map-tencent') || selected.has('uni-location-tencent')) {
 		const keys = new Set(
 			[
@@ -239,8 +269,17 @@ export function resolveIosModules(modules = {}, info = {}, entitlements = {}, ap
 		if (!key) throw new Error('腾讯地图或定位缺少 tencent.key 或 TencentLBSAPIKey')
 		info.TencentLBSAPIKey = key
 	}
+	if (selected.has('uni-location-amap')) {
+		const key = configs['uni-location-amap'].key?.trim() || info.AMapAPIKey?.trim()
+		if (!key) throw new Error('高德定位缺少 amap.key 或 AMapAPIKey')
+		info.AMapAPIKey = key
+	}
 	for (const [id, cfg] of Object.entries(configs)) {
 		if (id.startsWith('uni-location-')) continue
+		if (id === 'uni-oauth-apple') {
+			mergePlist(entitlements, { 'com.apple.developer.applesignin': ['Default'] })
+			continue
+		}
 		const alipay = id === 'uni-payment-alipay'
 		const name = alipay ? 'alipay' : 'weixin'
 		const existing = info.CFBundleURLTypes?.find(
@@ -286,8 +325,7 @@ export function resolveIosModules(modules = {}, info = {}, entitlements = {}, ap
 			})
 		}
 	}
-	for (const name of ['uni-canvas', 'uni-editor', 'uni-cloud-client', 'uni-install-wgt'])
-		selected.delete(name)
+	for (const name of ['uni-canvas', 'uni-editor', 'uni-cloud-client']) selected.delete(name)
 	return {
 		selected,
 		associatedDomains: !!entitlements['com.apple.developer.associated-domains']?.length,
@@ -313,19 +351,44 @@ export function vaporIosPlan(project, source, exported = {}, info = {}, entitlem
 		info['uniapp-x'].unionid = ad.unionid
 	}
 	const modules = { ...distribute.modules }
-	if (ad) modules['uni-ad-dom2'] ??= {}
+	delete modules['uni-ad']
+	delete modules['uni-ad-dom2']
+	if (ad) modules['uni-ad-dom2'] = {}
 	const plan = resolveIosModules(modules, info, entitlements, exported.id ?? source.appid)
-	if (plan.selected.has('uni-media')) {
+	const { selected } = plan
+	const captureMedia = ['uni-media', 'uni-recorder', 'uni-live-pusher', 'uni-live-player'].some(
+		(name) => selected.has(name)
+	)
+	if (captureMedia) {
 		info.NSCameraUsageDescription ??= '用于拍摄照片或视频。'
-		info.NSMicrophoneUsageDescription ??= '用于录制视频时采集声音。'
+		info.NSMicrophoneUsageDescription ??= '用于录制音频。'
+	}
+	if (selected.has('uni-media')) {
 		info.NSPhotoLibraryUsageDescription ??= '用于从相册选择照片或视频。'
 		info.NSPhotoLibraryAddUsageDescription ??= '用于将照片或视频保存到相册。'
 	}
-	if (plan.selected.has('uni-location') && !info.NSLocationWhenInUseUsageDescription?.trim())
+	if (selected.has('uni-phoneContact'))
+		info.NSContactsUsageDescription ??= '用于选择或保存联系人。'
+	if (selected.has('uni-bluetooth'))
+		info.NSBluetoothAlwaysUsageDescription ??= '用于发现和连接蓝牙设备。'
+	if (selected.has('uni-oauth-apple') || selected.has('uni-authentication'))
+		info.NSFaceIDUsageDescription ??= '用于验证用户身份。'
+	if (selected.has('uni-accelerometer') || selected.has('uni-gyroscope'))
+		info.NSMotionUsageDescription ??= '用于获取设备的运动数据。'
+	if (selected.has('uni-calendar')) {
+		info.NSCalendarsUsageDescription ??= '用于访问日历。'
+		info.NSCalendarsFullAccessUsageDescription ??= '用于读取和修改日历事件。'
+		info.NSCalendarsWriteOnlyAccessUsageDescription ??= '用于添加日历事件。'
+	}
+	if (selected.has('uni-getBackgroundAudioManager'))
+		mergePlist(info, { UIBackgroundModes: ['audio'] })
+	if (selected.has('uni-compass') && !selected.has('uni-location'))
+		info.NSLocationWhenInUseUsageDescription ??= '用于获取指南针方向。'
+	if (selected.has('uni-location') && !info.NSLocationWhenInUseUsageDescription?.trim())
 		throw new Error(
 			'iOS 定位请在 Info.plist 或 privacyDescription 填写 NSLocationWhenInUseUsageDescription'
 		)
-	return { ...plan, ad }
+	return { ...plan, ad, captureMedia }
 }
 
 export function prepareIos(project, resources, manifest, sdk, dir, debugBase = false, source = {}) {
@@ -360,10 +423,9 @@ export function prepareIos(project, resources, manifest, sdk, dir, debugBase = f
 	const loadPlist = (path, target) => mergePlist(target, readPlist(path))
 	const config = (path) => (existsSync(path) ? parse(readFileSync(path, 'utf8')) : {})
 	const sourceDir = join(sdk, 'ExtApiSrc')
+	const frameworkInfo = /\.(xcframework|framework)[\\/]Info\.plist$/
 	const libraryPaths = files(join(sdk, 'libs'))
-		.filter(
-			(p) => p.endsWith('/Info.plist') && /\.(xcframework|framework)\/Info.plist$/.test(p)
-		)
+		.filter((p) => frameworkInfo.test(p))
 		.map(dirname)
 	const libraries = new Set([
 		'DCloudUTSFoundation',
@@ -418,10 +480,7 @@ export function prepareIos(project, resources, manifest, sdk, dir, debugBase = f
 			)
 		}
 		for (const path of [...files(join(folder, 'Frameworks')), ...files(join(folder, 'Libs'))]) {
-			if (
-				path.endsWith('/Info.plist') &&
-				/\.(xcframework|framework)\/Info.plist$/.test(path)
-			) {
+			if (frameworkInfo.test(path)) {
 				libraryPaths.push(dirname(path))
 				libraries.add(basename(dirname(path)).replace(/\.(xcframework|framework)$/, ''))
 			}
@@ -439,7 +498,21 @@ export function prepareIos(project, resources, manifest, sdk, dir, debugBase = f
 					mergePrivacy(privacy, readPlist(join(res, name)))
 				else if (!name.startsWith('.')) appResources.push(join(res, name))
 	}
-	const { selected, registry, ad } = vaporIosPlan(project, source, manifest, info, entitlements)
+	const { selected, registry, ad, captureMedia } = vaporIosPlan(
+		project,
+		source,
+		manifest,
+		info,
+		entitlements
+	)
+	if (selected.has('uni-location-amap')) {
+		// 5.42 只附带高德定位的 Swift 适配层，两个原生库由项目提供。
+		for (const name of ['AMapLocationKit', 'AMapFoundationKit']) {
+			const path = join(native, 'Frameworks', name + '.xcframework')
+			if (existsSync(join(path, 'Info.plist'))) libraryPaths.push(path)
+			libraries.add(name)
+		}
+	}
 	if (ad) {
 		libraries.add('DCUniAdFoundation')
 		appResources.push(join(sdk, 'Resources/DCUniAdSDK.bundle'))
@@ -453,6 +526,10 @@ export function prepareIos(project, resources, manifest, sdk, dir, debugBase = f
 			'Tencent-MapUtils': ['1.2.3']
 		}
 	}
+	if (selected.has('uni-barcode-scanning')) {
+		pods.DCloudUTSExtAPI ??= {}
+		pods.DCloudUTSExtAPI['GoogleMLKit/BarcodeScanning'] = ['~> 6.0.0']
+	}
 	const allSources = files(sourceDir).filter((p) => p.endsWith('.swift'))
 	const sources = []
 	for (const name of selected) {
@@ -465,8 +542,14 @@ export function prepareIos(project, resources, manifest, sdk, dir, debugBase = f
 		sources.push(...matches)
 	}
 	const extLibraries = []
-	const wechat = registry.providers.some((p) => ['weixin', 'wxpay'].includes(p.name))
-	if (selected.has('uni-location')) libraries.add('DCloudPermissionLocation')
+	const wechat =
+		selected.has('uni-requestMerchantTransfer') ||
+		registry.providers.some((p) => ['weixin', 'wxpay'].includes(p.name))
+	if (selected.has('uni-location') || selected.has('uni-map-tencent'))
+		libraries.add('DCloudPermissionLocation')
+	// Zstd 通过 dlopen 加载，无法从 Swift import 中推断。
+	if (selected.has('uni-zstd-decompress')) libraries.add('UasmUniZstdDecompress')
+	if (selected.has('uni-bluetooth')) libraries.add('DCloudPermissionBluetooth')
 	if (wechat) {
 		const wx = join(sdk, 'libs/WeChatSDK')
 		if (!existsSync(join(wx, 'libWeChatSDK.a')) || !existsSync(join(wx, 'WXApi.h')))
@@ -490,13 +573,11 @@ export function prepareIos(project, resources, manifest, sdk, dir, debugBase = f
 				libraries.add(match[1])
 		}
 	}
-	if (selected.has('uni-media') || selected.has('uni-camera'))
-		for (const name of [
-			'DCloudPermissionAlbum',
-			'DCloudPermissionCamera',
-			'DCloudPermissionMicrophone'
-		])
-			libraries.add(name)
+	if (selected.has('uni-media')) libraries.add('DCloudPermissionAlbum')
+	if (captureMedia) {
+		libraries.add('DCloudPermissionCamera')
+		libraries.add('DCloudPermissionMicrophone')
+	}
 	const linked = []
 	const embed = []
 	for (const name of libraries) {
@@ -543,14 +624,6 @@ export function prepareIos(project, resources, manifest, sdk, dir, debugBase = f
 				join(sdk, 'Resources', p)
 			)
 		)
-	for (const name of ['uni-live-player', 'uni-live-pusher'])
-		if (selected.has(name))
-			registry.components.push({
-				delegateClass:
-					name === 'uni-live-player'
-						? 'UniLivePlayerElementRegister'
-						: 'UniLivePusherElementRegister'
-			})
 	const sdkApps = join(dir, 'uni-app-x/apps')
 	rmSync(join(dir, 'uni-app-x'), { recursive: true, force: true })
 	cpSync(resources, join(sdkApps, manifest.id), { recursive: true })

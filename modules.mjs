@@ -1,4 +1,4 @@
-// DCloud Vapor 5.38，SDK/libs 中的名称省略 -release.aar。
+// Vapor Android SDK/libs 中的名称省略 -release.aar。
 const base = [
 	'app-common',
 	'app-runtime',
@@ -99,7 +99,7 @@ const maven = {
 		'com.github.albfernandez:juniversalchardet:2.0.4'
 	],
 	'uni-createInnerAudioContext': [audio],
-	'uni-getBackgroundAudioManager': [audio],
+	'uni-getBackgroundAudioManager': [audio, 'androidx.media:media:1.7.0'],
 	'uni-live-player': ['com.qiniu:qplayer2-core:1.5.0'],
 	'uni-live-pusher': ['android.arch.lifecycle:extensions:1.1.1', 'com.qiniu:happy-dns:1.0.0'],
 	'uni-payment-alipay': ['com.alipay.sdk:alipaysdk-android:15.8.17'],
@@ -107,6 +107,7 @@ const maven = {
 	'uni-weixin-common': [wechat],
 	'uni-requestMerchantTransfer': [wechat],
 	'uni-location-tencent': [tencent],
+	'uni-location-amap': ['com.amap.api:location:11.3.101'],
 	'uni-map-tencent': [
 		tencent,
 		'com.tencent.map:tencent-map-vector-sdk:6.13.0.260731.bb0666d5.209828299',
@@ -118,6 +119,7 @@ const maven = {
 const providerClasses = {
 	'location-system': 'LocationSystem.UniLocationSystemProviderImpl',
 	'location-tencent': 'LocationTencent.UniLocationTencentProviderImpl',
+	'location-amap': 'LocationAmap.UniLocationAmapProviderImpl',
 	'payment-alipay': 'PaymentAlipay.UniPaymentAlipayProviderImpl',
 	'payment-wxpay': 'PaymentWxpay.UniPaymentWxpayProviderImpl',
 	'oauth-weixin': 'OauthWeixin.UniOAuthWeixinProviderImpl',
@@ -132,6 +134,7 @@ export function resolveModules(modules = {}, availableSdkFiles) {
 	const aliases = {
 		'uni-rich-text': 'richtext',
 		'uni-rich-text-native': 'richtext',
+		'uni-canvas': 'uni-canvas-dom2',
 		'uni-createWebviewContext': 'uni-web-view',
 		'uni-getLocation': 'uni-location',
 		'uni-ad': 'uni-ad-dom2',
@@ -145,6 +148,8 @@ export function resolveModules(modules = {}, availableSdkFiles) {
 		}
 		if (
 			!/^uni-[\w-]+$/.test(name) ||
+			name.startsWith('uni-push-') ||
+			['uni-virtualPayment', 'uni-oauth-apple'].includes(name) ||
 			(/^uni-(verify|facialVerify|facialRecognitionVerify|ad(?:-|$))/.test(name) &&
 				!['uni-ad', 'uni-ad-dom2'].includes(name))
 		)
@@ -186,6 +191,11 @@ export function resolveModules(modules = {}, availableSdkFiles) {
 	}))
 		if (libs.has(lib)) hooks.push('uts.sdk.modules.DCloudUni' + hook)
 	const metadata = {}
+	if (libs.has('uni-location-amap')) {
+		const key = modules['uni-location']?.amap?.key ?? modules['uni-getLocation']?.amap?.key
+		if (!key?.trim()) throw new Error('高德定位缺少 amap.key')
+		metadata['com.amap.api.v2.apikey'] = key.trim()
+	}
 	if (libs.has('uni-map-tencent') || libs.has('uni-location-tencent')) {
 		const key =
 			modules['uni-map']?.tencent?.key ||
