@@ -207,7 +207,13 @@ async function main() {
 		)
 			throw new Error('插件或官方模块预检未通过，请处理上方问题。')
 	} else if (values.platform === 'android') {
-		const plan = vaporAndroidPlan(project, source)
+		const plan = vaporAndroidPlan(
+			project,
+			source,
+			undefined,
+			undefined,
+			values.package ?? info.packageName
+		)
 		console.log('Vapor Android minSdk', plan.minSdk, 'targetSdk', plan.targetSdk)
 	} else {
 		const { vaporIosPlan } = await import('./ios.mjs')
@@ -379,13 +385,14 @@ async function main() {
 		console.log(
 			await checkXcode(
 				classic ||
-					vaporIos.selected.has('uni-map-tencent') ||
-					vaporIos.selected.has('uni-barcode-scanning')
+					['uni-map-tencent', 'uni-barcode-scanning', 'uni-push', 'uni-verify'].some(
+						(name) => vaporIos.selected.has(name)
+					)
 			)
 		)
 		const { profile } = values
 		const { bundle, ...sign } = await checkIosSigning({
-			push: classic && !!source['app-plus']?.modules?.Push,
+			push: classic ? !!source['app-plus']?.modules?.Push : vaporIos.selected.has('uni-push'),
 			associatedDomains: associatedDomains ?? vaporIos?.associatedDomains,
 			profile,
 			bundle: values.bundle ?? (info.bundle || undefined),
@@ -568,7 +575,7 @@ async function main() {
 	const apk = join(build, 'outputs/apk/release/app-release.apk')
 	process.send?.({ step: 3 })
 	console.log('[3/3] 校验签名、对齐、启动入口、插件注册和资源')
-	if (!classic) verifyRegistration(nativeDir, native.plugins, native.ad)
+	if (!classic) verifyRegistration(nativeDir, native.plugins, native.ad, native.sdkFiles)
 	const report = run(
 		java,
 		['-jar', join(tools, 'lib/apksigner.jar'), 'verify', '--verbose', '--print-certs', apk],

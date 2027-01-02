@@ -64,7 +64,7 @@ Vapor iOS 支持系统定位、腾讯定位和腾讯地图。定位需在 `Info.
 - 高德定位使用 `uni-location.amap.key` 或 `Info.plist` 中的 `AMapAPIKey`。5.42 离线 SDK 只提供适配源码，需要按高德授权要求将 `AMapLocationKit.xcframework` 和 `AMapFoundationKit.xcframework` 放入 `nativeResources/ios/Frameworks/`。
 - Apple 登录配置 `uni-oauth.apple: {}`，签名需具备 Sign in with Apple 能力。微信商家转账使用 `uni-requestMerchantTransfer`，填写 `appid` 和 `universalLink`，可复用微信支付配置。
 - 按模块补齐通讯录、日历、蓝牙、运动、指南针、Face ID、音视频用途说明。启用后台音频时合并 `UIBackgroundModes` 的 `audio`。发布前请按实际用途修改默认文案。
-- [5.42 检查记录](sdk-5.42.md)列出了验证范围和未接入的模块。
+- 一键登录使用 `uni-verify`，实人认证使用 `uni-facialVerify`，APNs 推送使用 `uni-push`。一键登录和推送需要 CocoaPods，推送还需要带 Push Notifications 能力的描述文件。见[认证与推送配置](vapor-services.md#ios)和 [5.42 检查记录](sdk-5.42.md)。
 
 ### 基础广告
 

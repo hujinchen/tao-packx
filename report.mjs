@@ -195,6 +195,13 @@ async function iosFacts(file, evidence, appid, vapor) {
 		const expectedDomains = evidence.domains ?? []
 		if (expectedDomains.some((domain) => !domains.includes(domain)))
 			throw new Error('IPA 签名缺少项目要求的 Associated Domains')
+		if (
+			vapor &&
+			evidence.modules?.includes('uni-push') &&
+			(!signed['aps-environment'] ||
+				signed['aps-environment'] !== profile.Entitlements['aps-environment'])
+		)
+			throw new Error('IPA 推送环境缺失或与描述文件不匹配')
 		const icon = info.CFBundleIcons?.CFBundlePrimaryIcon
 		const facts = {
 			certificate: cert.fingerprint256.replaceAll(':', '').toLowerCase(),
@@ -237,7 +244,7 @@ async function iosFacts(file, evidence, appid, vapor) {
 					(p.NSPrivacyCollectedDataTypes ?? []).map((v) => v.NSPrivacyCollectedDataType)
 				)
 			),
-			univerify: !!info.DCloudConfig?.univerify?.appid,
+			univerify: !!(info.DCloudConfig?.univerify?.appid || info.geyan?.appid),
 			plugins: list(registered.flatMap((group) => group.plugins.map((p) => p.name))),
 			frameworks: frameworks
 				.map(
@@ -418,12 +425,15 @@ export function releaseCheck(
 					'Camera',
 					'Barcode',
 					'FacialRecognitionVerify',
+					'uni-facialVerify',
+					'uni-facialRecognitionVerify',
 					'uni-camera',
 					'uni-media',
 					'uni-scanCode',
 					'uni-barcode-scanning'
 				]
 			],
+			['NSUserNotificationsUsageDescription', ['uni-push']],
 			['NSMicrophoneUsageDescription', ['Record', 'uni-recorder', 'uni-media']],
 			['NSPhotoLibraryUsageDescription', ['uni-media']],
 			['NSPhotoLibraryAddUsageDescription', ['uni-media']],

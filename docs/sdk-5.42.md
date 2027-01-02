@@ -1,6 +1,6 @@
 # 5.42 Alpha 模块检查记录
 
-检查版本为 `5.42.2026123009-alpha`。Android Vapor 已在 Windows 上用测试签名打出独立包和自定义基座。iOS Vapor 已验证资源导出、源码选择、注册表和工程生成，未用 Xcode 归档。两端都没有验证真机功能和第三方账号。
+检查版本为 `5.42.2026123009-alpha`。Android Vapor 已在 Windows 上用测试签名打出独立包和自定义基座，并在一台 Android 真机上验证三个独立包的冷启动。iOS Vapor 已验证资源导出、源码选择、注册表和工程生成，未用 Xcode 归档。两端均未使用真实服务账号验证取号、活体认证或消息送达。
 
 ## 检查范围
 
@@ -8,11 +8,11 @@
 
 | 平台    | 可解析 | 其他平台或内部标识 | 未单独接入 |
 | ------- | -----: | -----------------: | ---------: |
-| Android |     97 |                  2 |         11 |
-| iOS     |     93 |                  5 |         12 |
+| Android |    108 |                  2 |          0 |
+| iOS     |     96 |                 14 |          0 |
 
 - Android 不包含 `uni-oauth-apple` 和 `uni-virtualPayment`。iOS 没有单独的 `uni-createIntersectionObserver`、`uni-createRequestPermissionListener`、`uni-installApk`、`uni-requestSystemPermission`、`uni-weixin-common` 源码。iOS 的可移动组件已在运行库中实现。
-- 两端未接入 `uni-verify`、`uni-facialVerify` 和 9 个独立的 `uni-push-*` 标识（fcm、gp、hms、honor、mainland、meizu、oppo、vivo、xiaomi）。Android 国内基础通道通过 `uni-push.appid` 配置。iOS 还未接入 `uni-push`。
+- 两端均可解析 `uni-verify`、`uni-facialVerify` 和 `uni-push`。9 个 `uni-push-*` 标识（fcm、gp、hms、honor、mainland、meizu、oppo、vivo、xiaomi）是 Android 通道配置，归入 `uni-push`。iOS 通过 APNs 推送，这 9 个标识计入其他平台。详见[认证与推送配置](vapor-services.md)。
 - 基础广告可选。5.42 比 5.41 多出的 `uniad-gromore-content-release.aar` 属于增强广告，不在 110 个独立标识内。GroMore 等增强渠道未接入。
 - 普通 uni-app 单独使用传统离线 SDK。对比 HBuilderX 5.39、5.42 标准基座，Android 的功能和服务商名称、iOS 的内嵌 Framework 名称一致。本次未取得 5.42 传统离线 SDK，不能据此确认普通项目的构建兼容性。
 
@@ -23,6 +23,9 @@
 3. 在上述组合中同时启用腾讯、高德定位及国内推送。两个定位库共用 `io.dcloud.nativeresouce`，默认会阻止合并清单。仅对 5.42 双定位组合将命名空间重复降为警告。独立包使用 GMS Cronet，调试基座使用非 GMS Cronet，各 90 项配置、arm64-v8a。两份包均通过签名、对齐、入口和资源校验，各 79 个 UTS 自动注册类与所选库一一对应。全量组合会带入敏感权限，测试配置不宜直接发布。
 4. 对 iOS 的 85 项配置导出资源。用 Windows 的 `file` 和 LLVM 的 `llvm-objdump --macho --dylibs-used` 核对真机库和依赖，按 SDK 示例与官方基座的 `uts-config.json` 比较，24 个注册类均可在选中源码找到。此组合未加入高德、推送、一键登录或实人认证。高德仅验证了配置解析，需另备两个授权框架。扫码的 ML Kit 和腾讯地图 Pod 未在 Mac 安装验证。
 
-Android 官方离线压缩包名中的编号为 `101760`。读取 `assets/uni-app-x-vapor.properties`，离线运行库和两份成品的 `innerVersion` 均为 `101765`，本机 HBuilderX Alpha 标准基座为 `101761`。三者的 `hxVersion` 均为 `5.42`。如遇运行差异，应在同一设备上对比。
+5. 使用模拟服务参数，在 Android 上分别构建「一键登录和实人认证」「两项认证加六家国内厂商」「两项认证加 FCM」「仅 FCM」四个独立包，以及国内六厂商加两项认证的调试基座。核对 APK 的 DEX 类、UTS 注册、配置和渠道隔离。修复前 FCM 与一键登录同时启用时构建成功，但成品缺少 `GtcManager`。修复后含一键登录的包均包含该类，纯 FCM 包不包含个验和实人认证实现。前三个独立包在 PPG-AN00 上均可冷启动，未调用业务接口。国内组合还需核实后台定位和查询应用列表权限的实际用途。
+6. 将 iOS 三个模块一起导出并生成 Xcode 工程。核对 63 个 Swift 源文件、6 个注册类、实人认证的 10 个框架和 4 个资源包、个验资源、Pod 依赖声明和模拟描述文件能力。未在 Mac 上执行 `pod install`、链接、归档和 APNs 真机验证。
+
+Android 官方离线压缩包名中的编号为 `101760`。读取 `assets/uni-app-x-vapor.properties`，离线运行库和第 3 项中两份成品的 `innerVersion` 均为 `101765`，本机 HBuilderX Alpha 标准基座为 `101761`。三者的 `hxVersion` 均为 `5.42`。如遇运行差异，应在同一设备上对比。
 
 详见 [Android 配置](android.md#vapor-原生模块)、[iOS 配置](ios.md#vapor-原生模块) 和 DCloud 的 [模块摇树与配置](https://doc.dcloud.net.cn/uni-app-x/collocation/manifest-modules.html)。

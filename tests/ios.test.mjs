@@ -71,11 +71,43 @@ test('Vapor iOS 只注册选中的服务，共用微信回调并保留已有配�
 	)
 	assert.throws(() => resolveIosModules({ 'uni-payment': {} }), /服务提供商/)
 	assert.throws(() => resolveIosModules({ 'uni-oauth': { other: {} } }), /未适配/)
-	assert.throws(() => resolveIosModules({ 'uni-push': {} }), /未适配/)
+	assert.throws(() => resolveIosModules({ 'uni-push': {} }), /uni-push.appid/)
 	const pay = {}
 	const ali = resolveIosModules({ 'uni-payment': { alipay: {} } }, pay, {}, '__UNI__123')
 	assert.equal(ali.selected.has('uni-payment-wxpay'), false)
 	assert.equal(pay.CFBundleURLTypes[0].CFBundleURLSchemes[0], 'alixUNI123')
+})
+
+test('Vapor iOS 个验、实人认证和推送按模块合并配置，保留已有的推送参数及权限说明', () => {
+	const info = {
+		NSCameraUsageDescription: '核验身份',
+		UIBackgroundModes: ['audio'],
+		getui: { appKey: 'key', appSecret: 'secret' }
+	}
+	const plan = resolveIosModules(
+		{
+			'uni-verify': { appid: 'login' },
+			'uni-facialRecognitionVerify': {},
+			'uni-push': { appid: 'push' }
+		},
+		info
+	)
+	assert.ok(plan.selected.has('uni-network'))
+	assert.ok(plan.selected.has('uni-facialVerify'))
+	assert.ok(plan.registry.hooksClasses.includes('UTSSDKModulesDCloudUniPushHookProxy'))
+	assert.deepEqual(info.getui, { appid: 'push', appKey: 'key', appSecret: 'secret' })
+	assert.deepEqual(info.geyan, { appid: 'login' })
+	assert.equal(info.NSCameraUsageDescription, '核验身份')
+	assert.deepEqual(info.UIBackgroundModes, ['audio', 'remote-notification'])
+	assert.ok(info.NSUserNotificationsUsageDescription)
+	assert.throws(() => resolveIosModules({ 'uni-push': { appid: 'x', appkey: 'y' } }), /appSecret/)
+	assert.throws(() => resolveIosModules({ 'uni-push': { fcm: {} } }), /app-android/)
+	assert.throws(() => resolveIosModules({ 'uni-verify': {} }), /geyan.appid/)
+	const other = {}
+	resolveIosModules({ 'uni-facialVerify': {} }, other)
+	assert.ok(other.NSCameraUsageDescription)
+	assert.equal(other.getui, undefined)
+	assert.equal(other.geyan, undefined)
 })
 
 test('Vapor 5.42 按组件及间接依赖生成 iOS 注册表，保留热更新实现', () => {
@@ -337,8 +369,8 @@ test('合并 Info.plist 保留嵌套配置并去重数组', () => {
 	})
 })
 
-test('Vapor iOS 按类别合并主应用的隐私清单，随静态 SDK 保留它的清单', (t) => {
-	const root = mkdtempSync(join(tmpdir(), 'packx-privacy-'))
+function iosFixture(t, modules = {}, libraries = []) {
+	const root = mkdtempSync(join(tmpdir(), 'packx-ios-'))
 	t.after(() => rmSync(root, { recursive: true, force: true }))
 	const project = join(root, 'project')
 	const dir = join(root, 'build')
@@ -355,6 +387,112 @@ test('Vapor iOS 按类别合并主应用的隐私清单，随静态 SDK 保留�
 		mkdirSync(folder, { recursive: true })
 		writeFileSync(join(folder, name), typeof value === 'string' ? value : plist.build(value))
 	}
+	put(join(resources, 'www'), 'manifest.json', '{}')
+	for (const name of resolveIosModules(modules).selected)
+		put(sourceDir, name + '-index.swift', '// demo')
+	for (const name of ['UTSOC.h', 'UTSOC.mm']) put(sourceDir, name, '// demo')
+	for (const name of [
+		'DCloudUTSFoundation',
+		'DCloudUniappRuntime',
+		'SDWebImage',
+		'KSCrash',
+		'DCloudUniExtComponent',
+		...libraries
+	]) {
+		const framework = join(sdk, 'libs', name + '.framework')
+		put(framework, 'Info.plist', {})
+		put(framework, name, 'test static library')
+	}
+	return { root, project, dir, sdk, resources, sourceDir, manifest, put }
+}
+
+test('Vapor iOS 验证导出后新增的推送签名能力，切换模块时隔离依赖和配置', (t) => {
+	const modules = {
+		'uni-push': { appid: 'push', appKey: 'key', appSecret: 'sample-secret' },
+		'uni-verify': { appid: 'login' },
+		'uni-facialVerify': {}
+	}
+	const facial = [
+		'AliyunFaceAuthFacade',
+		'APBToygerFacade',
+		'APPSecuritySDK',
+		'BioAuthEngine',
+		'DTFIdentityManager',
+		'DTFUtility',
+		'faceguard',
+		'ToygerNative',
+		'ToygerService',
+		'VerifyNativeAbility'
+	]
+	const { project, dir, sdk, resources, manifest } = iosFixture(t, modules, [
+		...facial,
+		'DCloudPermissionCamera',
+		'DCloudPermissionPush'
+	])
+	const generate = (selected, sign) =>
+		prepareIos(
+			project,
+			resources,
+			{ ...manifest, 'app-ios': { distribute: { modules: selected } } },
+			sdk,
+			dir,
+			false,
+			{},
+			sign
+		)
+	assert.throws(() => generate(modules), /aps-environment/)
+	const sign = {
+		aps: 'development',
+		pushCapabilities: { 'com.apple.developer.networking.wifi-info': true }
+	}
+	const plan = generate(modules, sign)
+	const ext = plan.targets[0],
+		app = plan.targets.at(-1)
+	assert.equal(plan.needsPods, true)
+	assert.deepEqual(JSON.parse(readFileSync(join(dir, 'pods.json'))).targets.DCloudUTSExtAPI, {
+		GTCommonSDK: ['3.2.7.0-noidfa'],
+		GYSDK: ['3.1.6.0'],
+		GTSDK: ['3.1.2.0']
+	})
+	assert.deepEqual(readPlist(join(dir, 'App.entitlements')), {
+		'aps-environment': 'development',
+		...sign.pushCapabilities
+	})
+	for (const name of facial) {
+		const path = join(sdk, 'libs', name + '.framework')
+		assert.ok(ext.libraries.includes(path), name)
+		assert.ok(!app.libraries.includes(path), name)
+	}
+	for (const name of [
+		'TYRZResource',
+		'APBToygerFacade',
+		'APBToygerFacadeSuitable',
+		'BioAuthEngine',
+		'ToygerService'
+	])
+		assert.ok(app.resources.includes(join(sdk, 'Resources', name + '.bundle')), name)
+	assert.ok(ext.libraries.includes('System/Library/Frameworks/UserNotifications.framework'))
+	assert.ok(ext.libraries.includes('usr/lib/libc++abi.tbd'))
+	assert.doesNotMatch(
+		readFileSync(join(dir, 'uni-app-x/apps/demo/www/manifest.json'), 'utf8'),
+		/sample-secret/
+	)
+	const off = generate({}, sign)
+	assert.equal(off.needsPods, false)
+	assert.deepEqual(readPlist(join(dir, 'App.entitlements')), {})
+	assert.equal(readPlist(join(dir, 'Info.plist')).getui, undefined)
+	assert.doesNotMatch(
+		JSON.stringify(off.targets),
+		/TYRZResource|AliyunFaceAuthFacade|DCloudPermissionPush|ToygerService/
+	)
+	assert.doesNotMatch(
+		readFileSync(join(dir, 'DCloudUTSExtAPI/uts-config.json'), 'utf8'),
+		/UniPushHookProxy/
+	)
+})
+
+test('Vapor iOS 按类别合并主应用的隐私清单，随静态 SDK 保留它的清单', (t) => {
+	const { root, project, dir, sdk, resources, sourceDir, manifest, put } = iosFixture(t)
 	const file = 'PrivacyInfo.xcprivacy'
 	const api = (reasons) => ({
 		NSPrivacyAccessedAPIType: 'NSPrivacyAccessedAPICategoryFileTimestamp',
@@ -382,21 +520,6 @@ test('Vapor iOS 按类别合并主应用的隐私清单，随静态 SDK 保留�
 	put(join(plugin, 'src'), 'index.swift', '// demo')
 	put(plugin, file, { NSPrivacyCollectedDataTypes: [data(false, false, [functionality])] })
 	put(sourceDir, file, { NSPrivacyTracking: false })
-	put(join(resources, 'www'), 'manifest.json', '{}')
-	for (const name of vaporIosPlan(project, {}).selected)
-		put(sourceDir, name + '-index.swift', '// demo')
-	for (const name of ['UTSOC.h', 'UTSOC.mm']) put(sourceDir, name, '// demo')
-	for (const name of [
-		'DCloudUTSFoundation',
-		'DCloudUniappRuntime',
-		'SDWebImage',
-		'KSCrash',
-		'DCloudUniExtComponent'
-	]) {
-		const framework = join(sdk, 'libs', name + '.framework')
-		put(framework, 'Info.plist', {})
-		put(framework, name, 'test static library')
-	}
 	const framework = join(sdk, 'libs/SDWebImage.framework')
 	put(framework, file, { NSPrivacyAccessedAPITypes: [api(['0A2A.1'])] })
 	const { targets } = prepareIos(project, resources, manifest, sdk, dir)

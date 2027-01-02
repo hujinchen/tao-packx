@@ -2,6 +2,7 @@
 
 ## 未发布
 
+- Vapor 接入 Android 和 iOS 一键登录、实人认证，以及 Android 六家国内厂商推送、FCM 和 iOS UniPush。增加渠道互斥、包名和 APNs 签名检查。见[配置与验证范围](docs/vapor-services.md)。
 - 固定 [Vapor 5.42 Alpha](docs/sdk-5.42.md) 双端 SDK 下载地址和校验值，补齐高德定位配置。
 - 修复 Android 直播推流依赖冲突、后台音频和画布依赖缺失，以及两端平台配置中的空广告节点仍引入广告库的问题。
 - 修复 iOS 可移动组件、扫码、画布、视频、WebView、加载组件、通讯录、热更新和微信商家转账的依赖或注册遗漏，补充 Apple 登录及按模块生成的用途说明。

@@ -7,6 +7,8 @@ buildscript {
     }
     dependencies {
         classpath fileTree(dir: new File(gradle.ext.vaporSdk, 'plugins'), include: ['*plugin*.jar'])
+        if (plan.hms) classpath 'com.huawei.agconnect:agcp:1.9.6.301'
+        if (plan.fcm) classpath 'com.google.gms:google-services:4.4.4'
         plan.plugins.collectMany { it.classpath }.unique().each { dep -> classpath dep }
     }
 }

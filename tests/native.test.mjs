@@ -293,14 +293,100 @@ test('Vapor 5.42 按需选择定位、画布、后台音频和推流依赖，空
 	assert.ok(data.maven.includes('androidx.media:media:1.7.0'))
 	assert.ok(!data.sdkFiles.some((name) => name.startsWith('uni-ad-')))
 	assert.throws(() => resolveModules({ 'uni-location': { amap: {} } }), /amap.key/)
+	assert.throws(() => resolveModules({ 'uni-ad-gromore-content': {} }), /尚未适配/)
+})
+
+test('Vapor Android 一键登录与实人认证按所选 SDK 取库，缺库或注册入口时报错', (t) => {
+	const { project, put, dir, plan } = fixture(t, {
+		modules: { 'uni-verify': { appid: 'login' }, 'uni-facialRecognitionVerify': {} }
+	})
+	const sdk = join(project, 'sdk')
+	const files = [
+		'GY-3.2.7.1-release.aar',
+		...['base', 'facade', 'face', 'faceaudio', 'facelanguage', 'wishverify'].map(
+			(name) => 'aliyun-' + name + '-2.3.52.aar'
+		),
+		'Android-AliyunFaceGuard-10060.aar',
+		'APSecuritySDK-DeepSec-8.aar'
+	]
+	for (const name of files) put('sdk/SDK/libs/' + name, '')
+	const data = plan(undefined, sdk)
 	for (const name of [
-		'uni-push-fcm',
-		'uni-push-hms',
-		'uni-verify',
-		'uni-facialVerify',
-		'uni-ad-gromore-content'
+		...files,
+		'uni-verify-release.aar',
+		'uni-network-release.aar',
+		'uni-facialVerify-release.aar',
+		'facialRecognitionVerify-support-release.aar'
 	])
-		assert.throws(() => resolveModules({ [name]: {} }), /尚未适配/)
+		assert.ok(data.sdkFiles.includes(name), name)
+	assert.equal(data.placeholders.GETUI_APPID, 'login')
+	assert.equal(data.placeholders.GY_APP_ID, 'login')
+	assert.ok(data.maven.includes('com.aliyun.dpa:oss-android-sdk:2.9.11'))
+	assert.ok(!data.sdkFiles.includes('uni-push-release.aar'))
+	const table =
+		'build/generated/utsAutoRegister/release/java/io/dcloud/uts/generated/StaticUTSAutoRegister.java'
+	put(table, 'UtsSdkModulesDCloudUniVerifyAutoRegister.INSTANCE.registerMethods()')
+	assert.throws(() => verifyRegistration(dir, [], null, data.sdkFiles), /uni-facialVerify 未生成/)
+	rmSync(join(sdk, 'SDK/libs', files[0]))
+	assert.throws(() => plan(undefined, sdk), /GY-/)
+})
+
+test('Vapor Android 六家厂商与 FCM 分开打包，个验 ID 和推送 ID 独立', (t) => {
+	const { project, put } = fixture(t)
+	const plan = (modules) =>
+		vaporAndroidPlan(
+			project,
+			{ 'app-android': { distribute: { modules } } },
+			undefined,
+			undefined,
+			'dev.example.app'
+		)
+	const login = { 'uni-verify': { appid: 'login' } }
+	const push = {
+		appid: 'push',
+		hms: { appid: '123' },
+		honor: { appid: '789' },
+		oppo: { appkey: 'ok', appsecret: 'os' },
+		xiaomi: { appid: 'mi', appkey: 'mk' },
+		meizu: { appid: 'mz', appkey: 'mzkey' },
+		vivo: { appid: 'v', appkey: 'vk' }
+	}
+	assert.throws(() => plan({ 'uni-verify': {} }), /GY_APP_ID/)
+	assert.throws(() => plan({ 'uni-push': { ...push, fcm: {} } }), /不能同时/)
+	assert.throws(
+		() => plan({ 'uni-push': { appid: 'push', oppo: { appkey: 'ok' } } }),
+		/OPPO_APP_SECRET/
+	)
+	assert.throws(() => plan({ 'uni-push': push }), /agconnect-services/)
+	put('nativeResources/android/agconnect-services.json', {
+		client: { package_name: 'dev.example.app', app_id: '123' }
+	})
+	const cn = plan({ ...login, 'uni-push': push })
+	assert.equal(cn.placeholders.GETUI_APPID, 'push')
+	assert.equal(cn.placeholders.GY_APP_ID, 'login')
+	assert.equal(cn.placeholders.OPPO_APP_SECRET, 'os')
+	assert.equal(cn.placeholders.XIAOMI_APP_KEY, 'mk')
+	for (const name of ['hwp', 'honor', 'oppo', 'vivo', 'xmp', 'mzp'])
+		assert.ok(
+			cn.maven.some((m) => m.includes(':' + name + ':')),
+			name
+		)
+	assert.ok(!cn.maven.some((m) => m.includes('firebase')))
+	assert.equal(cn.maven.filter((m) => m.includes('gtc-dcloud')).length, 1)
+	assert.throws(() => plan({ 'uni-push': { ...push, hms: { appid: '333' } } }), /HUAWEI_APP_ID/)
+	const gp = { 'uni-push': { appid: 'push' }, 'uni-push-gp': {}, 'uni-push-fcm': {} }
+	assert.throws(() => plan(gp), /google-services/)
+	put('nativeResources/android/google-services.json', { client: [] })
+	assert.throws(() => plan(gp), /包名/)
+	put('nativeResources/android/google-services.json', {
+		client: [{ client_info: { android_client_info: { package_name: 'dev.example.app' } } }]
+	})
+	const fcm = plan(gp)
+	assert.equal(fcm.fcm, true)
+	assert.equal(fcm.maven.filter((m) => m.includes('firebase-messaging')).length, 1)
+	assert.ok(!fcm.maven.some((m) => m.includes('gtc-dcloud')))
+	assert.ok(plan({ ...login, ...gp }).maven.some((m) => m.includes('gtc-dcloud')))
+	assert.deepEqual(gp['uni-push'], { appid: 'push' })
 })
 
 test('uni-swiper 仅在 SDK 提供观察器模块时接入对应依赖', (t) => {

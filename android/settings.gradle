@@ -10,6 +10,8 @@ def plan = new groovy.json.JsonSlurper().parse(new File(nativeDir, 'native.json'
 gradle.ext.nativePlan = plan
 gradle.ext.vaporSdk = file(providers.gradleProperty('vaporSdk').get())
 dependencyResolutionManagement {
+    // AGConnect 在应用插件时会读取名为 libs 的版本目录。
+    if (plan.hms) versionCatalogs { libs { plugin('android-application', 'com.android.application').version('9.0.1') } }
     repositories {
         google { content { includeGroupByRegex "com[.]android.*|com[.]google.*|androidx.*|android[.]arch.*" } }
         mavenCentral()
@@ -19,6 +21,7 @@ dependencyResolutionManagement {
 }
 rootProject.name = 'tao-packx'
 include ':app'
+if (plan.pushConfig) project(':app').projectDir = new File(nativeDir, plan.fcm ? 'fcm' : 'hms')
 plan.plugins.each { plugin ->
     def name = ":uts-${plugin.id}"
     include name

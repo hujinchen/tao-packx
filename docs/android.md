@@ -71,14 +71,15 @@ node packx.mjs "D:\App\demo" --sdk "D:\DCloud\Android-SDK" --online
 
 支持网络、图片、音视频、相机、扫码、文件、WebView 等模块。第三方服务需要自行配置账号、包名和签名。下表中的字段位于 `app-android.distribute.modules` 下。
 
-| 服务           | 关键配置                                                                                                                                                                                  |
-| -------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| 定位和地图     | 系统定位用 `uni-location.system`。高德定位用 `uni-location.amap.key`（5.41+），腾讯定位可用 `uni-location.tencent.key` 或 `uni-getLocation.tencent.key`，腾讯地图用 `uni-map.tencent.key` |
-| 支付           | 支付宝用 `uni-payment.alipay`，微信支付填写 `uni-payment.wxpay.appid`                                                                                                                     |
-| 微信登录和分享 | 填写 `uni-oauth.weixin.appid`、`uni-share.weixin.appid`，同一应用的微信支付、登录和分享要用一致的 AppID                                                                                   |
-| 国内基础推送   | 填写 `uni-push.appid`，也可在 `nativeResources/android/manifestPlaceholders.json` 中填写 `PUSH_APPID`。暂不支持厂商推送和 FCM                                                             |
+| 服务               | 关键配置                                                                                                                                                                                  |
+| ------------------ | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| 定位和地图         | 系统定位用 `uni-location.system`。高德定位用 `uni-location.amap.key`（5.41+），腾讯定位可用 `uni-location.tencent.key` 或 `uni-getLocation.tencent.key`，腾讯地图用 `uni-map.tencent.key` |
+| 支付               | 支付宝用 `uni-payment.alipay`，微信支付填写 `uni-payment.wxpay.appid`                                                                                                                     |
+| 微信登录和分享     | 填写 `uni-oauth.weixin.appid`、`uni-share.weixin.appid`，同一应用的微信支付、登录和分享要用一致的 AppID                                                                                   |
+| 一键登录和实人认证 | 一键登录填写 `uni-verify.appid`，实人认证启用 `uni-facialVerify: {}`                                                                                                                      |
+| 推送               | `uni-push.appid` 启用国内基础通道，可选六家国内厂商或单独选 FCM。见[认证与推送配置](vapor-services.md#android)                                                                            |
 
-项目原生资源放在 `nativeResources/android/`，项目清单放在根目录的 `AndroidManifest.xml`。工具会接入插件源码、本地库和 Maven 依赖。复杂 Gradle 脚本、私有仓库认证、一键登录和实人认证暂未适配。
+项目原生资源放在 `nativeResources/android/`，项目清单放在根目录的 `AndroidManifest.xml`。工具会接入插件源码、本地库和 Maven 依赖。复杂 Gradle 脚本、私有仓库认证暂未适配。
 
 5.42 同时选择高德和腾讯定位时，两个定位库声明了相同的命名空间。仅在这一组合下，Gradle 会把命名空间重复降为警告，需留意其他插件的同类警告。直播推流使用七牛旧版依赖，打包时自动开启 Jetifier。首次使用推流、后台音频或高德定位时请允许 Gradle 联网。详见 [5.42 检查记录](sdk-5.42.md)。
 

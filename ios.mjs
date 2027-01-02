@@ -140,6 +140,7 @@ const builtIn = new Set(
 	)
 )
 const dependencies = {
+	'uni-verify': ['uni-network'],
 	'uni-previewImage': ['uni-media'],
 	'uni-phoneContact': ['uni-media'],
 	'uni-share-weixin': ['uni-network'],
@@ -169,6 +170,7 @@ const iosProviders = {
 }
 const serviceModules = new Set(['uni-location', 'uni-payment', 'uni-share', 'uni-oauth'])
 const aliases = {
+	'uni-facialRecognitionVerify': 'uni-facialVerify',
 	'uni-getLocation': 'uni-location',
 	'uni-createWebviewContext': 'uni-web-view',
 	'uni-map': 'uni-map-tencent',
@@ -227,7 +229,13 @@ export function resolveIosModules(modules = {}, info = {}, entitlements = {}, ap
 			/^uni-(?:payment|oauth|share-|push|ad(?:-|$)|verify|facial|map-|location-)/.test(
 				name
 			) &&
-			!['uni-map-tencent', 'uni-ad-dom2'].includes(name)
+			![
+				'uni-map-tencent',
+				'uni-ad-dom2',
+				'uni-verify',
+				'uni-facialVerify',
+				'uni-push'
+			].includes(name)
 		)
 			throw new Error('iOS 尚未适配需要账号或专用原生配置的模块 ' + name)
 		for (const dep of dependencies[name] ?? []) selected.add(dep)
@@ -249,6 +257,30 @@ export function resolveIosModules(modules = {}, info = {}, entitlements = {}, ap
 		if (selected.has(name)) components.push({ delegateClass: 'Uni' + type + 'ElementRegister' })
 	if (selected.has('uni-barcode-scanning'))
 		hooksClasses.push('UTSSDKModulesDCloudUniBarcodeScanningAppHookProxy')
+	if (selected.has('uni-verify')) {
+		const id = modules['uni-verify'].appid || info.geyan?.appid
+		if (typeof id !== 'string' || !id.trim())
+			throw new Error('iOS 一键登录缺少 uni-verify.appid 或 Info.plist 的 geyan.appid')
+		mergePlist(info, { geyan: { appid: id.trim() } })
+	}
+	if (selected.has('uni-facialVerify'))
+		info.NSCameraUsageDescription ??= '用于实人认证时拍摄人脸。'
+	if (selected.has('uni-push')) {
+		const push = modules['uni-push']
+		for (const key of Object.keys(push))
+			if (!['appid', 'appKey', 'appSecret', 'appkey', 'appsecret'].includes(key))
+				throw new Error('iOS 推送不支持 uni-push.' + key + '，厂商通道请放在 app-android')
+		const getui = {}
+		for (const key of ['appid', 'appKey', 'appSecret']) {
+			const value = push[key] || push[key.toLowerCase()] || info.getui?.[key]
+			if (typeof value !== 'string' || !value.trim())
+				throw new Error('iOS 推送缺少 uni-push.' + key + ' 或 Info.plist 的 getui.' + key)
+			getui[key] = value.trim()
+		}
+		mergePlist(info, { getui, UIBackgroundModes: ['remote-notification'] })
+		info.NSUserNotificationsUsageDescription ??= '用于接收消息通知。'
+		hooksClasses.push('UTSSDKModulesDCloudUniPushHookProxy')
+	}
 	if (selected.has('uni-requestMerchantTransfer')) {
 		hooksClasses.push('UTSSDKModulesDCloudUniRequestMerchantTransferWxpayManagerHookProxy')
 		configs['uni-requestMerchantTransfer'] = modules['uni-requestMerchantTransfer']
@@ -391,7 +423,16 @@ export function vaporIosPlan(project, source, exported = {}, info = {}, entitlem
 	return { ...plan, ad, captureMedia }
 }
 
-export function prepareIos(project, resources, manifest, sdk, dir, debugBase = false, source = {}) {
+export function prepareIos(
+	project,
+	resources,
+	manifest,
+	sdk,
+	dir,
+	debugBase = false,
+	source = {},
+	sign = {}
+) {
 	mkdirSync(dir, { recursive: true })
 	const info = {
 		'CFBundleDisplayName': manifest.name,
@@ -505,6 +546,8 @@ export function prepareIos(project, resources, manifest, sdk, dir, debugBase = f
 		info,
 		entitlements
 	)
+	if (selected.has('uni-push') && !sign.aps)
+		throw new Error('iOS 推送需要带 Push Notifications 能力的描述文件（aps-environment）')
 	if (selected.has('uni-location-amap')) {
 		// 5.42 只附带高德定位的 Swift 适配层，两个原生库由项目提供。
 		for (const name of ['AMapLocationKit', 'AMapFoundationKit']) {
@@ -530,6 +573,70 @@ export function prepareIos(project, resources, manifest, sdk, dir, debugBase = f
 		pods.DCloudUTSExtAPI ??= {}
 		pods.DCloudUTSExtAPI['GoogleMLKit/BarcodeScanning'] = ['~> 6.0.0']
 	}
+	const extLibraries = []
+	const systemFrameworks = new Set()
+	if (selected.has('uni-push') || selected.has('uni-verify')) {
+		const deps = (pods.DCloudUTSExtAPI ??= {})
+		deps.GTCommonSDK = ['3.2.7.0-noidfa']
+		if (selected.has('uni-verify')) {
+			deps.GYSDK = ['3.1.6.0']
+			for (const name of ['WebKit', 'CoreFoundation', 'Network']) systemFrameworks.add(name)
+			appResources.push(join(sdk, 'Resources/TYRZResource.bundle'))
+		}
+		if (selected.has('uni-push')) {
+			entitlements['aps-environment'] = sign.aps
+			Object.assign(entitlements, sign.pushCapabilities)
+			deps.GTSDK = ['3.1.2.0']
+			systemFrameworks.add('MobileCoreServices')
+			systemFrameworks.add('UserNotifications')
+			libraries.add('DCloudPermissionPush')
+		}
+	}
+	const facialLibraries = []
+	if (selected.has('uni-facialVerify')) {
+		facialLibraries.push(
+			'AliyunFaceAuthFacade',
+			'APBToygerFacade',
+			'APPSecuritySDK',
+			'BioAuthEngine',
+			'DTFIdentityManager',
+			'DTFUtility',
+			'faceguard',
+			'ToygerNative',
+			'ToygerService',
+			'VerifyNativeAbility'
+		)
+		for (const name of facialLibraries) libraries.add(name)
+		extLibraries.push('usr/lib/libresolv.tbd', 'usr/lib/libc++abi.tbd')
+		for (const name of [
+			'CoreGraphics',
+			'Accelerate',
+			'SystemConfiguration',
+			'AssetsLibrary',
+			'CoreTelephony',
+			'QuartzCore',
+			'CoreFoundation',
+			'CoreLocation',
+			'ImageIO',
+			'CoreMedia',
+			'CoreMotion',
+			'AVFoundation',
+			'WebKit',
+			'AudioToolbox',
+			'CFNetwork',
+			'MobileCoreServices',
+			'AdSupport'
+		])
+			systemFrameworks.add(name)
+		libraries.add('DCloudPermissionCamera')
+		for (const name of [
+			'APBToygerFacade',
+			'APBToygerFacadeSuitable',
+			'BioAuthEngine',
+			'ToygerService'
+		])
+			appResources.push(join(sdk, 'Resources', name + '.bundle'))
+	}
 	const allSources = files(sourceDir).filter((p) => p.endsWith('.swift'))
 	const sources = []
 	for (const name of selected) {
@@ -541,7 +648,6 @@ export function prepareIos(project, resources, manifest, sdk, dir, debugBase = f
 		if (!matches.length) throw new Error('iOS SDK 中未找到模块源码 ' + name)
 		sources.push(...matches)
 	}
-	const extLibraries = []
 	const wechat =
 		selected.has('uni-requestMerchantTransfer') ||
 		registry.providers.some((p) => ['weixin', 'wxpay'].includes(p.name))
@@ -598,7 +704,10 @@ export function prepareIos(project, resources, manifest, sdk, dir, debugBase = f
 		}
 		if (name === 'AlipaySDK') appResources.push(join(path, 'AlipaySDK.bundle'))
 		// 静态服务库只链接到实现它们的 ExtAPI，避免在主应用或其他插件重复加载同名类。
-		if (['AlipaySDK', 'TencentLBS', 'DCloudPermissionLocation'].includes(name))
+		if (
+			facialLibraries.includes(name) ||
+			['AlipaySDK', 'TencentLBS', 'DCloudPermissionLocation'].includes(name)
+		)
 			extLibraries.push(path)
 		else linked.push(path)
 		if (
@@ -670,6 +779,8 @@ export function prepareIos(project, resources, manifest, sdk, dir, debugBase = f
 			...new Set(files(join(sdk, 'Headers')).map(dirname))
 		]
 	}
+	for (const name of systemFrameworks)
+		extLibraries.push('System/Library/Frameworks/' + name + '.framework')
 	for (const plugin of [{ name: 'DCloudUTSExtAPI', sources, data: registry }, ...plugins]) {
 		const folder = join(dir, plugin.name)
 		mkdirSync(folder, { recursive: true })
@@ -810,8 +921,9 @@ export async function readIosProfile(profile) {
 
 export async function checkIosSigning({ profile, bundle, debugBase, push, associatedDomains }) {
 	const data = await readIosProfile(profile)
-	const aps = data.Entitlements?.['aps-environment']
-	if (push && !['production', 'development'].includes(aps))
+	const environment = data.Entitlements?.['aps-environment']
+	const aps = ['production', 'development'].includes(environment) ? environment : undefined
+	if (push && !aps)
 		throw new Error('UniPush 需要带 Push Notifications 能力的描述文件（aps-environment）')
 	if (associatedDomains && !data.Entitlements?.['com.apple.developer.associated-domains'])
 		throw new Error('通用链接需要带 Associated Domains 能力的描述文件')
@@ -822,7 +934,13 @@ export async function checkIosSigning({ profile, bundle, debugBase, push, associ
 		Date.now(),
 		debugBase
 	)
-	return push ? { ...sign, aps } : sign
+	const pushCapabilities = {}
+	for (const name of [
+		'com.apple.developer.networking.wifi-info',
+		'com.apple.developer.usernotifications.time-sensitive'
+	])
+		if (data.Entitlements?.[name] === true) pushCapabilities[name] = true
+	return { ...sign, aps, pushCapabilities }
 }
 
 export async function buildIos({
@@ -840,7 +958,7 @@ export async function buildIos({
 	const { resources, manifest } = await exportApp(project, 'ios', source, tool)
 	if (!/^\d+$/.test(String(manifest.version.code))) throw new Error('iOS versionCode 必须是整数')
 	const dir = join(workspace, '.local/build', debugBase ? 'ios-base' : 'ios', bundle)
-	const plan = prepareIos(project, resources, manifest, sdk, dir, debugBase, source)
+	const plan = prepareIos(project, resources, manifest, sdk, dir, debugBase, source, sign)
 	process.send?.({ buildDir: dir })
 	if (plan.needsPods && !plan.modules.includes('uni-map-tencent')) await checkXcode(true)
 	const app = plan.targets.at(-1)

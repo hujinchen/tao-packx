@@ -39,6 +39,8 @@ const builtIn = new Set([
 ])
 const requires = {
 	'uni-swiper': ['uni-createIntersectionObserver'],
+	'uni-verify': ['uni-network'],
+	'uni-facialVerify': ['facialRecognitionVerify-support'],
 	'uni-previewImage': [
 		'uni-media',
 		'uni-network',
@@ -76,6 +78,7 @@ const wechat = 'com.tencent.mm.opensdk:wechat-sdk-android:6.8.0'
 const audio = 'com.google.android.exoplayer:exoplayer-core:2.18.0'
 const tencent = 'com.tencent.map.geolocation:TencentLocationSdk-openplatform:7.5.4.3'
 const maven = {
+	'uni-facialVerify': ['com.aliyun.dpa:oss-android-sdk:2.9.11'],
 	'uni-media': [
 		'pl.droidsonroids.gif:android-gif-drawable:1.2.33',
 		'com.github.bumptech.glide:glide:4.16.0',
@@ -132,6 +135,7 @@ export function resolveModules(modules = {}, availableSdkFiles) {
 	const providers = []
 	const placeholders = {}
 	const aliases = {
+		'uni-facialRecognitionVerify': 'uni-facialVerify',
 		'uni-rich-text': 'richtext',
 		'uni-rich-text-native': 'richtext',
 		'uni-canvas': 'uni-canvas-dom2',
@@ -150,8 +154,7 @@ export function resolveModules(modules = {}, availableSdkFiles) {
 			!/^uni-[\w-]+$/.test(name) ||
 			name.startsWith('uni-push-') ||
 			['uni-virtualPayment', 'uni-oauth-apple'].includes(name) ||
-			(/^uni-(verify|facialVerify|facialRecognitionVerify|ad(?:-|$))/.test(name) &&
-				!['uni-ad', 'uni-ad-dom2'].includes(name))
+			(/^uni-ad(?:-|$)/.test(name) && !['uni-ad', 'uni-ad-dom2'].includes(name))
 		)
 			throw new Error('尚未适配 Android 模块 ' + name + '，请检查 manifest.json 的模块配置')
 		libs.add(aliases[name] ?? name)
@@ -205,8 +208,32 @@ export function resolveModules(modules = {}, availableSdkFiles) {
 		if (!key?.trim()) throw new Error('腾讯地图或定位缺少 tencent.key')
 		metadata.TencentMapSDK = key
 	}
+	const sdkFiles = [...libs].map((n) => (n.endsWith('.jar') ? n : n + '-release.aar'))
+	// 个验和阿里云的库名带版本号，按所选离线 SDK 取文件。
+	if (availableSdkFiles) {
+		const prefixes = []
+		if (libs.has('uni-verify')) prefixes.push('GY-')
+		if (libs.has('uni-facialVerify'))
+			prefixes.push(
+				'aliyun-base-',
+				'aliyun-facade-',
+				'aliyun-face-',
+				'aliyun-faceaudio-',
+				'aliyun-facelanguage-',
+				'aliyun-wishverify-',
+				'Android-AliyunFaceGuard-',
+				'APSecuritySDK-'
+			)
+		for (const prefix of prefixes) {
+			const matches = [...availableSdkFiles].filter(
+				(file) => file.startsWith(prefix) && file.endsWith('.aar')
+			)
+			if (matches.length !== 1) throw new Error('离线 SDK 应恰好包含一个 ' + prefix + '*.aar')
+			sdkFiles.push(matches[0])
+		}
+	}
 	return {
-		sdkFiles: [...libs].map((n) => (n.endsWith('.jar') ? n : n + '-release.aar')),
+		sdkFiles,
 		maven: [...new Set([...libs].flatMap((n) => maven[n] ?? []))],
 		providers,
 		hooks,

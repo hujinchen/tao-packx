@@ -181,4 +181,12 @@ test('发布前检查区分风险包、调试基座、签名、权限和历史�
 	})
 	assert.match(vapor.blocks.join(), /NSPhotoLibraryUsageDescription/)
 	assert.match(vapor.warnings.join(), /uni-ad/)
+	const services = releaseCheck({
+		...ios,
+		facts: { ...ios.facts, modules: null },
+		modules: ['uni-facialVerify', 'uni-push']
+	})
+	assert.match(services.blocks.join(), /NSCameraUsageDescription/)
+	assert.match(services.blocks.join(), /NSUserNotificationsUsageDescription/)
+	assert.doesNotMatch(services.blocks.join(), /NSMicrophoneUsageDescription/)
 })

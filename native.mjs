@@ -178,11 +178,38 @@ export function applyAndroidRequirements(plan, { minSdkVersion, abis }, id) {
 	plan.abis = selected
 }
 
-export function vaporAndroidPlan(project, source, exported, availableSdkFiles) {
+const pushChannels = {
+	hms: ['com.getui.opt:hwp:3.1.2', 'com.huawei.hms:push:6.11.0.300'],
+	xiaomi: ['com.getui.opt:xmp:3.3.1'],
+	meizu: ['com.getui.opt:mzp:3.2.3'],
+	oppo: [
+		'com.assist-v3:oppo:3.4.0',
+		'com.google.code.gson:gson:2.6.2',
+		'commons-codec:commons-codec:1.6',
+		'androidx.annotation:annotation:1.1.0'
+	],
+	vivo: ['com.assist-v3:vivo:3.1.2'],
+	honor: ['com.getui.opt:honor:3.6.0', 'com.hihonor.mcs:push:7.0.61.303'],
+	fcm: [
+		'com.getui:sdk-for-gj:4.4.3.17',
+		'com.getui.opt:fcm:3.1.2',
+		'com.google.firebase:firebase-messaging:23.2.1'
+	]
+}
+
+export function vaporAndroidPlan(project, source, exported, availableSdkFiles, packageName) {
 	const config = (exported ?? source)['app-android']?.distribute ?? {}
 	const settings = { ...source.app?.distribute?.android, ...source['app-android']?.distribute }
 	const ad = vaporAd(source, 'android', exported)
 	const modules = { ...config.modules }
+	if (modules['uni-push']) modules['uni-push'] = { ...modules['uni-push'] }
+	for (const name of Object.keys(modules)) {
+		if (!name.startsWith('uni-push-')) continue
+		const channel = name.slice(9)
+		modules['uni-push'] ??= {}
+		modules['uni-push'][channel] ??= modules[name]
+		delete modules[name]
+	}
 	if (ad) {
 		delete modules['uni-ad-dom2']
 		modules['uni-ad'] ??= {}
@@ -201,19 +228,83 @@ export function vaporAndroidPlan(project, source, exported, availableSdkFiles) {
 		join(project, 'nativeResources/android/manifestPlaceholders.json')
 	)
 	plan.placeholders = { ...placeholders, ...plan.placeholders }
-	const push = config.modules?.['uni-push']
+	const verify = modules['uni-verify']
+	const push = modules['uni-push']
+	if (verify || push)
+		plan.repositories.push('https://mvn.getui.com/nexus/content/repositories/releases')
+	if (verify) {
+		const id = verify.appid || placeholders.GY_APP_ID || (!push && placeholders.GETUI_APPID)
+		if (typeof id !== 'string' || !id.trim())
+			throw new Error('一键登录缺少 uni-verify.appid 或 GY_APP_ID')
+		plan.placeholders.GY_APP_ID = id
+		plan.placeholders.GETUI_APPID = id
+	}
 	if (push) {
 		const id =
 			push.appid ||
 			placeholders.PUSH_APPID ||
 			placeholders.GETUI_APPID ||
 			placeholders.GETUI_APP_ID
-		if (!id?.trim())
+		if (typeof id !== 'string' || !id.trim())
 			throw new Error(
 				'uni-push 缺少个推 AppID，请在 nativeResources/android/manifestPlaceholders.json 设置 PUSH_APPID'
 			)
-		if (Object.keys(push).some((key) => key !== 'appid'))
-			throw new Error('uni-push 仅适配国内个推基础通道，暂不支持厂商或 FCM 配置')
+		const channels = Object.keys(push).filter((key) => key !== 'appid')
+		if (channels.includes('gp') || channels.includes('fcm')) {
+			if (channels.some((key) => !['gp', 'fcm'].includes(key)))
+				throw new Error('FCM 与国内推送通道不能同时启用')
+			plan.fcm = true
+		}
+		for (const name of channels) {
+			if (name === 'mainland' || (name === 'gp' && push.fcm)) continue
+			const channel = name === 'gp' ? 'fcm' : name
+			if (!Object.hasOwn(pushChannels, channel)) throw new Error('未知 uni-push 通道 ' + name)
+			plan.maven.push(...pushChannels[channel])
+			if (channel === 'fcm') continue
+			if (channel === 'honor') plan.repositories.push('https://developer.hihonor.com/repo/')
+			if (channel === 'hms') {
+				plan.repositories.push('https://developer.huawei.com/repo/')
+				plan.hms = true
+			}
+			const fields =
+				channel === 'oppo'
+					? ['KEY', 'SECRET']
+					: ['honor', 'hms'].includes(channel)
+						? ['ID']
+						: ['ID', 'KEY']
+			for (const field of fields) {
+				const key = (channel === 'hms' ? 'HUAWEI' : channel.toUpperCase()) + '_APP_' + field
+				const value = push[name]?.['app' + field.toLowerCase()] || placeholders[key]
+				if (typeof value !== 'string' || !value.trim())
+					throw new Error('uni-push.' + name + ' 缺少 ' + key)
+				plan.placeholders[key] = value
+			}
+		}
+		if (plan.hms || plan.fcm) {
+			const file = plan.hms ? 'agconnect-services.json' : 'google-services.json'
+			const path = join(project, 'nativeResources/android', file)
+			if (!existsSync(path)) throw new Error('推送缺少 nativeResources/android/' + file)
+			if (packageName) {
+				const data = readConfig(path)
+				if (
+					plan.fcm &&
+					!data.client?.some(
+						(c) => c.client_info?.android_client_info?.package_name === packageName
+					)
+				)
+					throw new Error(file + ' 中没有匹配 Android 包名 ' + packageName + ' 的客户端')
+				if (plan.hms) {
+					const app =
+						data.appInfos?.find((c) => c.package_name === packageName) ?? data.client
+					if (
+						app?.package_name !== packageName ||
+						String(app.app_id) !== plan.placeholders.HUAWEI_APP_ID
+					)
+						throw new Error(file + ' 与 Android 包名或 HUAWEI_APP_ID 不匹配')
+				}
+			}
+			plan.pushConfig = file
+		}
 		Object.assign(plan.placeholders, {
 			GETUI_APPID: id,
 			GETUI_APP_ID: id,
@@ -221,9 +312,9 @@ export function vaporAndroidPlan(project, source, exported, availableSdkFiles) {
 			dcloud_unipush_auto_notification:
 				placeholders.dcloud_unipush_auto_notification ?? 'false'
 		})
-		plan.repositories.push('https://mvn.getui.com/nexus/content/repositories/releases')
-		plan.maven.push('com.getui:gtc-dcloud:3.2.16.7')
 	}
+	// 海外推送 SDK 不含个验所用的 GTC 类。
+	if (verify || (push && !plan.fcm)) plan.maven.push('com.getui:gtc-dcloud:3.2.16.7')
 	return plan
 }
 
@@ -290,12 +381,24 @@ export function prepareNative(
 	}
 
 	mkdirSync(dir, { recursive: true })
+	if (plan.pushConfig) {
+		const appDir = join(dir, plan.fcm ? 'fcm' : 'hms')
+		mkdirSync(appDir, { recursive: true })
+		copyFileSync(
+			join(project, 'nativeResources/android', plan.pushConfig),
+			join(appDir, plan.pushConfig)
+		)
+		copyFileSync(
+			join(import.meta.dirname, 'android/app/build.gradle'),
+			join(appDir, 'build.gradle')
+		)
+	}
 	const template = join(import.meta.dirname, 'android/app/src/main/AndroidManifest.xml')
 	const main = xml(readFileSync(template, 'utf8'), template)
 	const app = main.getElementsByTagName('application')[0]
 	const replace = []
 	if (plan.sdkFiles.includes('uni-map-tencent-release.aar')) replace.push('android:allowBackup')
-	if (config.modules?.['uni-push']) replace.push('android:label')
+	if (plan.modules.includes('uni-push')) replace.push('android:label')
 	if (replace.length) app.setAttributeNS(tools, 'tools:replace', replace.join(','))
 	if (plan.ad) {
 		app.setAttributeNS(tools, 'tools:remove', 'android:usesCleartextTraffic')
@@ -450,9 +553,15 @@ export function prepareNative(
 	return plan
 }
 
-export function verifyRegistration(dir, plugins, ad) {
+export function verifyRegistration(dir, plugins, ad, sdkFiles = []) {
 	const methods = plugins.filter((p) => p.method)
-	if (!methods.length && !ad) return
+	const registrations = [
+		['uni-verify', 'UtsSdkModulesDCloudUniVerify'],
+		['uni-facialVerify', 'IoDcloudUtsUniFacialVerify'],
+		['uni-push', 'UtsSdkModulesUniPush']
+	].filter(([name]) => sdkFiles.includes(name + '-release.aar'))
+	if (ad) registrations.push(['uni-ad', 'IoDcloudUtsUniAdDom2'])
+	if (!methods.length && !registrations.length) return
 	const table = readFileSync(
 		join(
 			dirname(dir),
@@ -460,8 +569,9 @@ export function verifyRegistration(dir, plugins, ad) {
 		),
 		'utf8'
 	)
-	if (ad && !table.includes('IoDcloudUtsUniAdDom2AutoRegister.INSTANCE.registerMethods()'))
-		throw new Error('uni-ad 未生成 Vapor UTS 方法注册入口')
+	for (const [name, type] of registrations)
+		if (!table.includes(type + 'AutoRegister.INSTANCE.registerMethods()'))
+			throw new Error(name + ' 未生成 Vapor UTS 方法注册入口')
 	for (const { id, method } of methods) {
 		const registrars = files(
 			join(dir, 'uts-' + id, 'build/generated/ksp/release/kotlin')
